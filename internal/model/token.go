@@ -28,6 +28,18 @@ type TokenGrant struct {
 	EnvName string
 }
 
+// SecretAccess is one active token's grant on a secret, as shown on the
+// secret's page.
+type SecretAccess struct {
+	TokenID     int64
+	Description string
+	Permission  string
+	// EnvName is the effective environment variable name; Derived is true
+	// when it comes from the secret's name rather than being set explicitly.
+	EnvName string
+	Derived bool
+}
+
 // EnvGrant is one secret a machine token can read, with the effective
 // environment variable name it's exposed under.
 type EnvGrant struct {

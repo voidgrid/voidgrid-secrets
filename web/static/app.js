@@ -103,3 +103,37 @@ document.addEventListener("submit", (event) => {
     event.preventDefault();
   }
 });
+
+// Live search: an input with data-filter="TABLE-ID" hides the table's rows
+// (those carrying data-search) that don't contain what's typed, ignoring
+// case. A "TABLE-ID-empty" element is shown when nothing matches.
+function applyFilter(box) {
+  const query = box.value.trim().toLowerCase();
+  const table = document.getElementById(box.dataset.filter);
+  if (!table) {
+    return;
+  }
+  let shown = 0;
+  table.querySelectorAll("tr[data-search]").forEach((row) => {
+    const match = row.dataset.search.toLowerCase().includes(query);
+    row.hidden = !match;
+    if (match) {
+      shown++;
+    }
+  });
+  const none = document.getElementById(box.dataset.filter + "-empty");
+  if (none) {
+    none.hidden = shown > 0;
+  }
+}
+
+document.addEventListener("input", (event) => {
+  if (event.target.matches("[data-filter]")) {
+    applyFilter(event.target);
+  }
+});
+
+// A browser may restore a typed search on reload without an input event.
+document.addEventListener("DOMContentLoaded", () => {
+  document.querySelectorAll("[data-filter]").forEach(applyFilter);
+});

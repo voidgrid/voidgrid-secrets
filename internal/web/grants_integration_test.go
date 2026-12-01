@@ -12,6 +12,17 @@ import (
 	"github.com/voidgrid/voidgrid-secrets/internal/storage"
 )
 
+// addSection is the "add to a token" part of a secret's page, apart from
+// the list of tokens that already have access.
+func addSection(page string) string {
+	start := strings.Index(page, "<h2>add to a token</h2>")
+	end := strings.Index(page, "<h2>rename</h2>")
+	if start < 0 || end < start {
+		return page
+	}
+	return page[start:end]
+}
+
 func idStr(n int64) string { return strconv.FormatInt(n, 10) }
 
 func TestWebTokenEditorSavesTheWholeSet(t *testing.T) {
@@ -195,7 +206,7 @@ func TestWebSecretPageAddsItToATokenOnlyOnce(t *testing.T) {
 	}
 	path := "/secrets/" + idStr(s.ID)
 
-	page := get(t, e, path, cookie).Body.String()
+	page := addSection(get(t, e, path, cookie).Body.String())
 	if !strings.Contains(page, "free-one") || strings.Contains(page, "has-it") || strings.Contains(page, "revoked-one") {
 		t.Fatalf("dropdown should list only the free token:\n%s", page)
 	}
@@ -214,7 +225,7 @@ func TestWebSecretPageAddsItToATokenOnlyOnce(t *testing.T) {
 	if len(grants) != 1 || grants[0].Permission != "write" || grants[0].EnvName != "DB_PASS" {
 		t.Fatalf("grants = %+v", grants)
 	}
-	if page := get(t, e, path, cookie).Body.String(); strings.Contains(page, "free-one") || !strings.Contains(page, "already has this secret") {
+	if page := addSection(get(t, e, path, cookie).Body.String()); strings.Contains(page, "free-one") || !strings.Contains(page, "already has this secret") {
 		t.Fatalf("token should be gone from the dropdown after adding:\n%s", page)
 	}
 
@@ -352,5 +363,44 @@ func TestWebNewSecretGrantsTokens(t *testing.T) {
 
 	if rec := doForm(t, e.handler, "/secrets/new", url.Values{"name": {"x"}, "value": {"v"}, "permission": {"admin"}}, cookie); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad permission: %d", rec.Code)
+	}
+}
+
+func TestWebSecretPageShowsTokensWithAccessAndSearchBoxes(t *testing.T) {
+	e := newEnv(t)
+	completeSetupDirect(t, e)
+	cookie := ownerSession(t, e)
+	ctx := context.Background()
+	s, _ := e.secrets.Create(ctx, "db-password", []byte("v"))
+	_, a, _ := e.tokens.Create(ctx, "postgres", nil)
+	_, b, _ := e.tokens.Create(ctx, "app", nil)
+	if err := e.tokens.AddGrant(ctx, a.ID, s.ID, "write", "POSTGRES_PASSWORD"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.tokens.AddGrant(ctx, b.ID, s.ID, "read", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	page := get(t, e, "/secrets/"+idStr(s.ID), cookie).Body.String()
+	for _, want := range []string{"tokens with access", `href="/tokens/` + idStr(a.ID) + `"`, "#" + idStr(a.ID) + " postgres", "<code>POSTGRES_PASSWORD</code>", "<code>DB_PASSWORD</code> <span class=\"muted\">(derived)</span>"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("secret page lacks %q:\n%s", want, page)
+		}
+	}
+	if err := e.tokens.Revoke(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	page = get(t, e, "/secrets/"+idStr(s.ID), cookie).Body.String()
+	if strings.Contains(page, "POSTGRES_PASSWORD") || !strings.Contains(page, "DB_PASSWORD") {
+		t.Fatalf("a revoked token should drop off the list:\n%s", page)
+	}
+
+	list := get(t, e, "/secrets", cookie).Body.String()
+	if !strings.Contains(list, `data-filter="secrets-table"`) || !strings.Contains(list, `data-search="db-password"`) {
+		t.Fatalf("secrets list lacks its search box:\n%s", list)
+	}
+	toks := get(t, e, "/tokens", cookie).Body.String()
+	if !strings.Contains(toks, `data-filter="tokens-table"`) || !strings.Contains(toks, `data-search="`+idStr(b.ID)+` app"`) {
+		t.Fatalf("tokens list lacks its search box:\n%s", toks)
 	}
 }

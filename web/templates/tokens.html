@@ -1,9 +1,12 @@
 {{define "content"}}
 <h1>machine tokens</h1>
-<table>
+{{if .Tokens}}
+<p><input type="search" data-filter="tokens-table" placeholder="search tokens" aria-label="search tokens" autocomplete="off"></p>
+{{end}}
+<table id="tokens-table">
     <tr><th>id</th><th>description</th><th>created</th><th>expires</th><th>revoked</th><th>last used</th><th></th></tr>
     {{range .Tokens}}
-    <tr>
+    <tr data-search="{{.ID}} {{.Description}}">
         <td><a href="/tokens/{{.ID}}">{{.ID}}</a></td>
         <td><a href="/tokens/{{.ID}}">{{.Description}}</a>{{if .Provision}} <span class="muted">[provisioning]</span>{{end}}</td>
         <td>{{.CreatedAt.Format "2006-01-02 15:04"}}</td>
@@ -20,6 +23,7 @@
     </tr>
     {{end}}
 </table>
+<p class="muted" id="tokens-table-empty" hidden>no tokens match</p>
 
 <h2>create token</h2>
 <form class="stack" method="post" action="/tokens">

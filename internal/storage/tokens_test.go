@@ -328,3 +328,44 @@ func TestProvisioningFlagIsStoredAndReadBack(t *testing.T) {
 		t.Fatalf("Authenticate plain = %+v, %v; want Provision=false", got, err)
 	}
 }
+
+func TestAccessToListsActiveGrantsWithEffectiveNames(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	repo := storage.NewTokenRepo(db)
+	s := createTestSecret(t, db, "db-password")
+	mk := func(desc string, exp *time.Time) model.MachineToken {
+		_, mt, err := repo.Create(ctx, desc, exp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mt
+	}
+	past := time.Now().Add(-time.Hour)
+	explicit, derived := mk("postgres", nil), mk("app", nil)
+	revoked, expired, none := mk("revoked", nil), mk("expired", &past), mk("no-grant", nil)
+	for _, g := range []struct {
+		tok  model.MachineToken
+		perm string
+		env  string
+	}{{explicit, "write", "POSTGRES_PASSWORD"}, {derived, "read", ""}, {revoked, "read", ""}, {expired, "read", ""}} {
+		if err := repo.AddGrant(ctx, g.tok.ID, s.ID, g.perm, g.env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.Revoke(ctx, revoked.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := repo.AccessTo(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []model.SecretAccess{
+		{TokenID: derived.ID, Description: "app", Permission: "read", EnvName: "DB_PASSWORD", Derived: true},
+		{TokenID: explicit.ID, Description: "postgres", Permission: "write", EnvName: "POSTGRES_PASSWORD"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("access = %+v, want %+v (not revoked %d, expired %d, ungranted %d)", got, want, revoked.ID, expired.ID, none.ID)
+	}
+}

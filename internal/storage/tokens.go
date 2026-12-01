@@ -338,6 +338,41 @@ func (r *TokenRepo) GrantableTo(ctx context.Context, secretID int64) ([]model.Ma
 	return tokens, nil
 }
 
+// AccessTo returns the tokens that can use a secret: those with a grant on
+// it that are neither revoked nor expired, each with the permission and the
+// effective environment variable name.
+func (r *TokenRepo) AccessTo(ctx context.Context, secretID int64) ([]model.SecretAccess, error) {
+	qr, err := r.db.queryOne(ctx, Statement{
+		Query: `SELECT t.id, t.description, g.permission, g.env_name, s.name
+			FROM machine_token_grants g
+			JOIN machine_tokens t ON t.id = g.token_id
+			JOIN secrets s ON s.id = g.secret_id
+			WHERE g.secret_id = ? AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)
+			ORDER BY t.description COLLATE NOCASE, t.id`,
+		Arguments: []interface{}{secretID, nowTimestamp()},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("storage: list tokens with access to secret %d: %w", secretID, err)
+	}
+	access := []model.SecretAccess{}
+	for qr.Next() {
+		var (
+			a          model.SecretAccess
+			envName    sql.NullString
+			secretName string
+		)
+		if err := qr.Scan(&a.TokenID, &a.Description, &a.Permission, &envName, &secretName); err != nil {
+			return nil, fmt.Errorf("storage: scan access: %w", err)
+		}
+		a.EnvName = envName.String
+		if a.EnvName == "" {
+			a.EnvName, a.Derived = envname.Derive(secretName), true
+		}
+		access = append(access, a)
+	}
+	return access, nil
+}
+
 // RemoveGrant takes away a token's grant on one secret. It returns
 // ErrNotFound if the token has no such grant.
 func (r *TokenRepo) RemoveGrant(ctx context.Context, tokenID, secretID int64) error {

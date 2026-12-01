@@ -224,6 +224,8 @@ type secretDetailPage struct {
 	Tokens []model.MachineToken
 	// Derived is the environment variable name used when none is given.
 	Derived string
+	// Access lists the active tokens that can use this secret.
+	Access []model.SecretAccess
 }
 
 // Detail shows one secret, its value masked.
@@ -242,8 +244,13 @@ func (h *SecretsHandler) renderDetail(w http.ResponseWriter, r *http.Request, st
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	access, err := h.tokens.AccessTo(r.Context(), s.ID)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	render(w, status, "secret_detail", secretDetailPage{
-		basePage: basePage{User: &user, Error: msg}, Secret: s, Tokens: tokens, Derived: envname.Derive(s.Name),
+		basePage: basePage{User: &user, Error: msg}, Secret: s, Tokens: tokens, Derived: envname.Derive(s.Name), Access: access,
 	})
 }
 

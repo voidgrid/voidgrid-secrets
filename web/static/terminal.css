@@ -182,3 +182,7 @@ code, .mono {
     gap: 0.5rem;
     margin: 1rem 0;
 }
+
+[hidden] {
+    display: none !important;
+}
