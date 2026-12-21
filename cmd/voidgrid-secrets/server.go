@@ -71,6 +71,7 @@ func runServer(cfg config.Config) error {
 	groupRepo := storage.NewGroupRepo(db)
 
 	settingsRepo := storage.NewSettingsRepo(db)
+	fixLineEndings(context.Background(), secretRepo, auditRepo)
 	go pruneAuditLog(context.Background(), auditRepo, settingsRepo)
 
 	oidcProvider := loadOIDCProvider(authConfigRepo)
@@ -248,6 +249,24 @@ func loadOIDCProvider(authConfigRepo *storage.AuthConfigRepo) *oidcclient.Provid
 	}}
 	provider.Get() // first attempt now; a failure is logged and retried on sign-in
 	return provider
+}
+
+// fixLineEndings converts stored values that still have Windows or old Mac
+// line endings. Failures are logged; the server starts regardless.
+func fixLineEndings(ctx context.Context, secrets *storage.SecretRepo, auditLog audit.Logger) {
+	changed, err := secrets.NormalizeLineEndings(ctx)
+	if err != nil {
+		log.Printf("secrets: converting line endings: %v", err)
+	}
+	for _, id := range changed {
+		audit.Record(ctx, auditLog, audit.Event{
+			Actor: audit.System(), Action: audit.SecretUpdate, ResourceType: "secret", ResourceID: id,
+			Details: map[string]string{"reason": "converted line endings to LF"},
+		})
+	}
+	if len(changed) > 0 {
+		log.Printf("secrets: converted line endings to LF in %d secret(s)", len(changed))
+	}
 }
 
 // pruneAuditLog deletes audit entries older than the retention chosen on

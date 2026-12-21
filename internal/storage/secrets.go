@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/base64"
@@ -82,10 +83,47 @@ func (r *SecretRepo) open(id int64, enc sealed) ([]byte, error) {
 	return plaintext, nil
 }
 
+// unixLineEndings turns CRLF and lone CR into LF. Browsers submit text
+// areas with CRLF, which breaks key files such as SSH private keys.
+func unixLineEndings(value []byte) []byte {
+	value = bytes.ReplaceAll(value, []byte("\r\n"), []byte("\n"))
+	return bytes.ReplaceAll(value, []byte("\r"), []byte("\n"))
+}
+
+// NormalizeLineEndings rewrites every stored value that has a carriage
+// return, for values saved before writes converted them. It returns the ids
+// rewritten. Their updated_at moves, so agents fetch the corrected value. A
+// secret that can't be read is reported and doesn't stop the others.
+func (r *SecretRepo) NormalizeLineEndings(ctx context.Context) ([]int64, error) {
+	secrets, err := r.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		changed []int64
+		errs    []error
+	)
+	for _, s := range secrets {
+		value, err := r.Reveal(ctx, s.ID)
+		if err == nil {
+			if bytes.IndexByte(value, '\r') < 0 {
+				continue
+			}
+			_, err = r.Update(ctx, s.ID, value)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("secret %d: %w", s.ID, err))
+			continue
+		}
+		changed = append(changed, s.ID)
+	}
+	return changed, errors.Join(errs...)
+}
+
 // Create stores a new secret. The encryption is bound to the secret's id,
 // which only exists once the row does, so the row is inserted with empty
 // encrypted columns and filled in straight after; if that fails, the row
-// is removed again.
+// is removed again. Line endings are stored as LF.
 func (r *SecretRepo) Create(ctx context.Context, name string, value []byte) (model.Secret, error) {
 	now := nowTimestamp()
 	results, err := r.db.write(ctx, []Statement{{
@@ -121,7 +159,7 @@ func (r *SecretRepo) Update(ctx context.Context, id int64, value []byte) (model.
 // store writes value into secret id; a non-empty updatedAt also bumps
 // updated_at (a new value), while a just-created secret keeps its own.
 func (r *SecretRepo) store(ctx context.Context, id int64, value []byte, updatedAt string) error {
-	sv, err := r.seal(id, value)
+	sv, err := r.seal(id, unixLineEndings(value))
 	if err != nil {
 		return err
 	}
