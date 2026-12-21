@@ -1,0 +1,36 @@
+{{define "content"}}
+<h1>add secrets to token #{{.Token.ID}}</h1>
+<p class="muted">{{.Token.Description}}</p>
+{{if .Rows}}
+{{if .Groups}}
+<p class="muted">groups - tick one to tick its secrets:</p>
+<p>{{range .Groups}}<label class="check"><input type="checkbox" data-group-members="{{.Members}}"> {{.Name}} ({{.Count}} to add)</label>{{end}}</p>
+{{end}}
+<p><input type="search" data-filter="add-table" placeholder="search secrets" aria-label="search secrets" autocomplete="off"></p>
+<form class="editor" method="post" action="/tokens/{{.Token.ID}}/add">
+    <label class="check"><input type="checkbox" data-select-all> select all shown</label>
+    <table id="add-table">
+        <tr><th></th><th>secret</th><th>permission</th><th>environment variable</th></tr>
+        {{range .Rows}}
+        <tr data-search="{{.Name}}">
+            <td><input type="checkbox" name="secret" value="{{.SecretID}}" data-secret="{{.SecretID}}"{{if .Checked}} checked{{end}} aria-label="add {{.Name}}"></td>
+            <td><a href="/secrets/{{.SecretID}}">{{.Name}}</a></td>
+            <td>
+                <select name="perm_{{.SecretID}}" aria-label="permission for {{.Name}}">
+                    <option value="read"{{if eq .Permission "read"}} selected{{end}}>read</option>
+                    <option value="write"{{if eq .Permission "write"}} selected{{end}}>write</option>
+                </select>
+            </td>
+            <td><input type="text" name="env_{{.SecretID}}" value="{{.EnvName}}" pattern="[A-Z_][A-Z0-9_]*" placeholder="{{.Derived}}" aria-label="environment variable for {{.Name}}"></td>
+        </tr>
+        {{end}}
+    </table>
+    <p class="muted" id="add-table-empty" hidden>no secrets match</p>
+    <p class="muted" data-selected-count></p>
+    <div class="actions"><button type="submit">add selected</button> <a href="/tokens/{{.Token.ID}}">cancel</a></div>
+</form>
+{{else}}
+<p class="muted">this token already has every secret - or there are none yet: <a href="/secrets/new">create a secret</a></p>
+<div class="actions"><a href="/tokens/{{.Token.ID}}">back to the token</a></div>
+{{end}}
+{{end}}

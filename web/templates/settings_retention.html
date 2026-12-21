@@ -1,0 +1,16 @@
+{{define "content"}}
+<h1>shorten audit retention</h1>
+<div class="flash-error">
+    <strong>!! WARNING</strong><br>
+    Keeping the audit log for {{.Settings.AuditRetentionDays}} days permanently deletes {{.Doomed}} older entries now.
+    They cannot be recovered.
+</div>
+<form method="post" action="/settings">
+    <input type="hidden" name="time_zone" value="{{.Settings.TimeZone}}">
+    <input type="hidden" name="audit_retention_days" value="{{.Settings.AuditRetentionDays}}">
+    <input type="hidden" name="session_hours" value="{{.Settings.SessionHours}}">
+    <input type="hidden" name="default_permission" value="{{.Settings.DefaultPermission}}">
+    <input type="hidden" name="confirm" value="yes">
+    <div class="actions"><button class="danger" type="submit">delete and save</button> <a href="/settings">cancel</a></div>
+</form>
+{{end}}

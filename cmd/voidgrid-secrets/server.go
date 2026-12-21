@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -71,7 +70,8 @@ func runServer(cfg config.Config) error {
 	resetRepo := storage.NewResetRepo(db, rootKey)
 	groupRepo := storage.NewGroupRepo(db)
 
-	go pruneAuditLog(context.Background(), auditRepo)
+	settingsRepo := storage.NewSettingsRepo(db)
+	go pruneAuditLog(context.Background(), auditRepo, settingsRepo)
 
 	oidcProvider := loadOIDCProvider(authConfigRepo)
 
@@ -127,11 +127,12 @@ func runServer(cfg config.Config) error {
 		Setup:        web.NewSetupHandler(wizard, oidcProvider),
 		Auth:         web.NewAuthHandler(loginService, sessionRepo, authConfigRepo, oidcProvider, userRepo, wizard, auditRepo),
 		Recover:      web.NewRecoverHandler(recoveryService, sessionRepo, auditRepo),
-		Secrets:      web.NewSecretsHandler(secretRepo, tokenRepo, groupRepo, auditRepo),
-		Tokens:       web.NewTokensHandler(tokenRepo, secretRepo, groupRepo, auditRepo),
+		Secrets:      web.NewSecretsHandler(secretRepo, tokenRepo, groupRepo, settingsRepo, auditRepo),
+		Tokens:       web.NewTokensHandler(tokenRepo, secretRepo, groupRepo, settingsRepo, auditRepo),
 		Groups:       web.NewGroupsHandler(groupRepo, secretRepo, auditRepo),
-		Audit:        web.NewAuditHandler(auditRepo, tokenRepo),
+		Audit:        web.NewAuditHandler(auditRepo, tokenRepo, settingsRepo),
 		Account:      web.NewAccountHandler(loginService, recoveryService, userRepo, oidcProvider, auditRepo),
+		Settings:     web.NewSettingsHandler(settingsRepo, auditRepo),
 	})
 
 	root := chi.NewMux()
@@ -249,22 +250,16 @@ func loadOIDCProvider(authConfigRepo *storage.AuthConfigRepo) *oidcclient.Provid
 	return provider
 }
 
-// auditRetention is how long audit entries are kept.
-const auditRetention = 14 * 24 * time.Hour
-
-// pruneAuditLog deletes audit entries older than auditRetention now and
-// then once a day.
-func pruneAuditLog(ctx context.Context, repo *storage.AuditRepo) {
+// pruneAuditLog deletes audit entries older than the retention chosen on
+// the settings page, now and then once a day.
+func pruneAuditLog(ctx context.Context, repo *storage.AuditRepo, settings *storage.SettingsRepo) {
 	for {
-		n, err := repo.Prune(ctx, time.Now().Add(-auditRetention))
-		switch {
-		case err != nil:
+		s, err := settings.Get(ctx)
+		if err == nil {
+			err = repo.PruneOlderThan(ctx, s.AuditRetentionDays)
+		}
+		if err != nil {
 			log.Printf("audit: prune failed: %v", err)
-		case n > 0:
-			audit.Record(ctx, repo, audit.Event{
-				Actor: audit.System(), Action: audit.AuditPruned, ResourceType: "audit",
-				Details: map[string]string{"deleted": strconv.FormatInt(n, 10), "older_than_days": "14"},
-			})
 		}
 		select {
 		case <-ctx.Done():

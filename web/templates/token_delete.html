@@ -1,0 +1,12 @@
+{{define "content"}}
+<h1>delete token #{{.Token.ID}}</h1>
+<p class="muted">{{.Token.Description}}</p>
+<div class="flash-error">
+    <strong>!! WARNING</strong><br>
+    This permanently deletes the token and its access to {{.Grants}} secret(s).
+    It cannot be undone or restored. The secrets and the audit history are kept.
+</div>
+<form method="post" action="/tokens/{{.Token.ID}}/delete">
+    <div class="actions"><button class="danger" type="submit">delete token</button> <a href="/tokens">cancel</a></div>
+</form>
+{{end}}

@@ -94,10 +94,11 @@ func newEnv(t *testing.T) env {
 		Auth:         web.NewAuthHandler(loginService, sessionRepo, authConfigRepo, oidcProvider, userRepo, wizard, auditRepo),
 		Recover:      web.NewRecoverHandler(recoveryService, sessionRepo, auditRepo),
 		Account:      web.NewAccountHandler(loginService, recoveryService, userRepo, oidcProvider, auditRepo),
-		Secrets:      web.NewSecretsHandler(secretRepo, tokenRepo, groupRepo, auditRepo),
-		Tokens:       web.NewTokensHandler(tokenRepo, secretRepo, groupRepo, auditRepo),
+		Secrets:      web.NewSecretsHandler(secretRepo, tokenRepo, groupRepo, storage.NewSettingsRepo(db), auditRepo),
+		Tokens:       web.NewTokensHandler(tokenRepo, secretRepo, groupRepo, storage.NewSettingsRepo(db), auditRepo),
 		Groups:       web.NewGroupsHandler(groupRepo, secretRepo, auditRepo),
-		Audit:        web.NewAuditHandler(auditRepo, tokenRepo),
+		Audit:        web.NewAuditHandler(auditRepo, tokenRepo, storage.NewSettingsRepo(db)),
+		Settings:     web.NewSettingsHandler(storage.NewSettingsRepo(db), auditRepo),
 	})
 
 	return env{handler: handler, users: userRepo, sessions: sessionRepo, secrets: secretRepo, authConfig: authConfigRepo, tokens: tokenRepo, groups: groupRepo, audit: auditRepo, db: db}

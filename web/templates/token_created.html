@@ -1,0 +1,18 @@
+{{define "content"}}
+<h1>token created: #{{.Token.ID}}</h1>
+<p class="muted">{{.Token.Description}}</p>
+{{if .Value}}
+<div class="flash-error">
+    <strong>!! COPY THIS NOW</strong><br>
+    This is the only time the token is shown. It cannot be recovered.
+    If you lose it, revoke it and create a new one.
+</div>
+<div class="secret-value"><code id="new-token">{{.Value}}</code></div>
+<div class="actions"><button type="button" data-copy="new-token">copy</button> <span id="new-token-status" role="status"></span></div>
+{{else}}
+<p class="flash-info">this token was already displayed and can't be shown again. If you don't have it, revoke it and create a new one.</p>
+{{end}}
+<p>expires: {{if .Token.ExpiresAt}}{{.When .Token.ExpiresAt}}{{else}}never{{end}}</p>
+<p class="muted">This token can't read anything until you add secrets.</p>
+<div class="actions"><a class="button" href="/tokens/{{.Token.ID}}/add">add secrets</a> <a href="/tokens">back to tokens</a></div>
+{{end}}

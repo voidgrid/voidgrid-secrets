@@ -16,6 +16,17 @@ type MachineToken struct {
 	Provision bool
 }
 
+// Expired reports whether the token's expiry, if it has one, has passed.
+func (t MachineToken) Expired() bool {
+	return t.ExpiresAt != nil && !t.ExpiresAt.After(time.Now())
+}
+
+// Dead reports whether the token can no longer be used: it was revoked or
+// it has expired. Only a dead token may be deleted.
+func (t MachineToken) Dead() bool {
+	return t.RevokedAt != nil || t.Expired()
+}
+
 // TokenGrant gives a machine token a permission on one secret.
 type TokenGrant struct {
 	TokenID    int64

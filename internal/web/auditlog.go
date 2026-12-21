@@ -15,13 +15,14 @@ const auditPageSize = 100
 
 // AuditHandler serves the audit log viewer.
 type AuditHandler struct {
-	repo   *storage.AuditRepo
-	tokens *storage.TokenRepo
+	repo     *storage.AuditRepo
+	tokens   *storage.TokenRepo
+	settings *storage.SettingsRepo
 }
 
 // NewAuditHandler returns an AuditHandler backed by the given repos.
-func NewAuditHandler(repo *storage.AuditRepo, tokens *storage.TokenRepo) *AuditHandler {
-	return &AuditHandler{repo: repo, tokens: tokens}
+func NewAuditHandler(repo *storage.AuditRepo, tokens *storage.TokenRepo, settings *storage.SettingsRepo) *AuditHandler {
+	return &AuditHandler{repo: repo, tokens: tokens, settings: settings}
 }
 
 // auditRow is one entry, formatted for the table.
@@ -38,6 +39,8 @@ type auditPage struct {
 	TokenID int64
 	// Tokens fill the token filter.
 	Tokens []model.MachineToken
+	// RetentionDays is how long entries are kept.
+	RetentionDays int
 	// OlderURL links to the next (older) page with the same filters, or
 	// is empty on the last page.
 	OlderURL string
@@ -63,7 +66,12 @@ func (h *AuditHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page := auditPage{basePage: basePage{User: &user}, Action: q.Get("action"), TokenID: tokenID, Tokens: tokens}
+	settings, zone, err := loadSettings(r.Context(), h.settings)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	page := auditPage{RetentionDays: settings.AuditRetentionDays, basePage: basePage{User: &user, Zone: zone}, Action: q.Get("action"), TokenID: tokenID, Tokens: tokens}
 	for _, e := range entries {
 		page.Rows = append(page.Rows, auditRow{
 			AuditEntry: e,

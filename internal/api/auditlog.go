@@ -27,7 +27,7 @@ func RegisterAudit(api huma.API, h *AuditHandler) {
 		Path:        "/audit",
 		Summary:     "List audit log entries, newest first",
 		Description: "Everything that reveals a value or changes something, plus failed and refused attempts. " +
-			"Entries older than 14 days are pruned. Filter by action or token; page with before (the " +
+			"Old entries are pruned (after 14 days unless changed on the settings page). Filter by action or token; page with before (the " +
 			"next_before of the previous page).",
 		Tags: []string{"audit"},
 	}, h.List)

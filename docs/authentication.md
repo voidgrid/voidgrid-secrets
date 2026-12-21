@@ -108,7 +108,7 @@ root key and the database anyway. It's recorded in the audit log.
 
 ## Sessions
 
-Web sessions last 24 hours and use a `Secure`, `HttpOnly`,
+Web sessions last 24 hours unless changed on the **settings** page. They use a `Secure`, `HttpOnly`,
 `SameSite=Strict` cookie, which is why the UI needs HTTPS - or a network
 you list in `VOIDGRID_HTTP_ALLOWED_NETS`
 ([deployment.md](deployment.md#3-https-or-a-trusted-network)). Signing out

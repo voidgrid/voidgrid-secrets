@@ -19,15 +19,16 @@ import (
 // static/app.js), so only an actual reveal reaches the browser and the
 // audit log.
 type SecretsHandler struct {
-	secrets *storage.SecretRepo
-	tokens  *storage.TokenRepo
-	groups  *storage.GroupRepo
-	audit   audit.Logger
+	secrets  *storage.SecretRepo
+	tokens   *storage.TokenRepo
+	groups   *storage.GroupRepo
+	settings *storage.SettingsRepo
+	audit    audit.Logger
 }
 
 // NewSecretsHandler returns a SecretsHandler backed by the given repos.
-func NewSecretsHandler(secrets *storage.SecretRepo, tokens *storage.TokenRepo, groups *storage.GroupRepo, auditLog audit.Logger) *SecretsHandler {
-	return &SecretsHandler{secrets: secrets, tokens: tokens, groups: groups, audit: auditLog}
+func NewSecretsHandler(secrets *storage.SecretRepo, tokens *storage.TokenRepo, groups *storage.GroupRepo, settings *storage.SettingsRepo, auditLog audit.Logger) *SecretsHandler {
+	return &SecretsHandler{secrets: secrets, tokens: tokens, groups: groups, settings: settings, audit: auditLog}
 }
 
 type secretsListPage struct {
@@ -43,7 +44,12 @@ func (h *SecretsHandler) List(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	render(w, http.StatusOK, "secrets_list", secretsListPage{basePage: basePage{User: &user}, Secrets: secrets})
+	_, zone, err := loadSettings(r.Context(), h.settings)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	render(w, http.StatusOK, "secrets_list", secretsListPage{basePage: basePage{User: &user, Zone: zone}, Secrets: secrets})
 }
 
 type secretNewPage struct {
@@ -78,6 +84,14 @@ func (h *SecretsHandler) renderNew(w http.ResponseWriter, r *http.Request, statu
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
+	}
+	settings, err := h.settings.Get(r.Context())
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if page.Permission == "" {
+		page.Permission = settings.DefaultPermission
 	}
 	page.User, page.Groups, page.Tokens = &user, groups, tokens
 	render(w, status, "secret_new", page)
@@ -226,6 +240,8 @@ type secretDetailPage struct {
 	Derived string
 	// Access lists the active tokens that can use this secret.
 	Access []model.SecretAccess
+	// Permission is preselected in "add to a token".
+	Permission string
 }
 
 // Detail shows one secret, its value masked.
@@ -249,8 +265,14 @@ func (h *SecretsHandler) renderDetail(w http.ResponseWriter, r *http.Request, st
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	settings, zone, err := loadSettings(r.Context(), h.settings)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	render(w, status, "secret_detail", secretDetailPage{
-		basePage: basePage{User: &user, Error: msg}, Secret: s, Tokens: tokens, Derived: envname.Derive(s.Name), Access: access,
+		Permission: settings.DefaultPermission,
+		basePage:   basePage{User: &user, Error: msg, Zone: zone}, Secret: s, Tokens: tokens, Derived: envname.Derive(s.Name), Access: access,
 	})
 }
 

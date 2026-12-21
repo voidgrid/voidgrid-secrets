@@ -1,5 +1,6 @@
 {{define "content"}}
 <h1>machine tokens</h1>
+<p><a class="button" href="/tokens/new">new token</a></p>
 {{if .Tokens}}
 <p><input type="search" data-filter="tokens-table" placeholder="search tokens" aria-label="search tokens" autocomplete="off"></p>
 {{end}}
@@ -9,11 +10,14 @@
     <tr data-search="{{.ID}} {{.Description}}">
         <td><a href="/tokens/{{.ID}}">{{.ID}}</a></td>
         <td><a href="/tokens/{{.ID}}">{{.Description}}</a>{{if .Provision}} <span class="muted">[provisioning]</span>{{end}}</td>
-        <td>{{.CreatedAt.Format "2006-01-02 15:04"}}</td>
-        <td>{{if .ExpiresAt}}{{.ExpiresAt.Format "2006-01-02 15:04"}}{{end}}</td>
+        <td>{{$.When .CreatedAt}}</td>
+        <td>{{if .ExpiresAt}}{{$.When .ExpiresAt}}{{if .Expired}} <span class="muted">[expired]</span>{{end}}{{else}}never{{end}}</td>
         <td>{{if .RevokedAt}}yes{{end}}</td>
-        <td>{{if .LastUsedAt}}{{.LastUsedAt.Format "2006-01-02 15:04"}}{{end}}</td>
+        <td>{{if .LastUsedAt}}{{$.When .LastUsedAt}}{{end}}</td>
         <td>
+            {{if .Dead}}
+            <a href="/tokens/{{.ID}}/delete">delete</a>
+            {{end}}
             {{if not .RevokedAt}}
             <form class="inline-form" method="post" action="/tokens/{{.ID}}/revoke">
                 <button type="submit">revoke</button>
@@ -24,17 +28,4 @@
     {{end}}
 </table>
 <p class="muted" id="tokens-table-empty" hidden>no tokens match</p>
-
-<h2>create token</h2>
-<form class="stack" method="post" action="/tokens">
-    <label>description
-        <input type="text" name="description">
-    </label>
-    <label class="check"><input type="checkbox" name="provision" value="1"> provisioning: may list and create secrets over the API (create only)</label>
-    <button type="submit">create</button>
-</form>
-{{if .NewToken}}
-<p class="flash-info">new token (shown once): <code>{{.NewToken}}</code></p>
-<p class="flash-info">next: <a href="/tokens/{{.NewTokenID}}">grant this token the secrets it may read</a>. Until you do, it can read nothing.</p>
-{{end}}
 {{end}}

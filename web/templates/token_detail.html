@@ -1,35 +1,42 @@
 {{define "content"}}
 <h1>token #{{.Token.ID}}</h1>
-<p class="muted">{{.Token.Description}}{{if .Token.RevokedAt}} - revoked{{end}}</p>
+<p class="muted">{{.Token.Description}}{{if .Token.RevokedAt}} - revoked{{else if .Token.Expired}} - expired{{end}}</p>
+<p class="muted">expires: {{if .Token.ExpiresAt}}{{.When .Token.ExpiresAt}}{{else}}never{{end}}</p>
 
-<h2>secrets this token can use</h2>
+<h2>secrets this token can use ({{len .Rows}})</h2>
+{{if not .Token.Dead}}
+<div class="actions"><a class="button" href="/tokens/{{.Token.ID}}/add">add secrets</a>{{if .Rows}} <a class="button" href="/tokens/{{.Token.ID}}/remove">remove secrets</a>{{end}}</div>
+{{end}}
 {{if .Rows}}
+<p><input type="search" data-filter="grants-table" placeholder="search granted secrets" aria-label="search granted secrets" autocomplete="off"></p>
 <form class="editor" method="post" action="/tokens/{{.Token.ID}}/grants">
-    {{if .Groups}}
-    <p class="muted">quick select - tick a group to tick all its secrets:</p>
-    <p>{{range .Groups}}<label class="check"><input type="checkbox" data-group-members="{{.Members}}"> {{.Name}} ({{.Count}})</label>{{end}}</p>
-    {{end}}
-    <table>
-        <tr><th><input type="checkbox" data-select-all aria-label="select all secrets"></th><th>secret</th><th>permission</th><th>environment variable</th></tr>
+    <table id="grants-table">
+        <tr><th>secret</th><th>permission</th><th>environment variable</th></tr>
+        {{$dead := .Token.Dead}}
         {{range .Rows}}
-        <tr>
-            <td><input type="checkbox" name="secret" value="{{.SecretID}}" data-secret="{{.SecretID}}"{{if .Checked}} checked{{end}} aria-label="allow {{.Name}}"></td>
+        <tr data-search="{{.Name}} {{if .EnvName}}{{.EnvName}}{{else}}{{.Derived}}{{end}}">
             <td><a href="/secrets/{{.SecretID}}">{{.Name}}</a></td>
+            {{if $dead}}
+            <td>{{.Permission}}</td>
+            <td><code>{{if .EnvName}}{{.EnvName}}{{else}}{{.Derived}}{{end}}</code></td>
+            {{else}}
             <td>
-                <select name="perm_{{.SecretID}}">
+                <select name="perm_{{.SecretID}}" aria-label="permission for {{.Name}}">
                     <option value="read"{{if eq .Permission "read"}} selected{{end}}>read</option>
                     <option value="write"{{if eq .Permission "write"}} selected{{end}}>write</option>
                 </select>
             </td>
-            <td><input type="text" name="env_{{.SecretID}}" value="{{.EnvName}}" pattern="[A-Z_][A-Z0-9_]*" placeholder="{{.Derived}}"></td>
+            <td><input type="text" name="env_{{.SecretID}}" value="{{.EnvName}}" pattern="[A-Z_][A-Z0-9_]*" placeholder="{{.Derived}}" aria-label="environment variable for {{.Name}}"></td>
+            {{end}}
         </tr>
         {{end}}
     </table>
-    <div><button type="submit">save</button></div>
+    <p class="muted" id="grants-table-empty" hidden>no secrets match</p>
+    {{if not .Token.Dead}}<div><button type="submit">save</button></div>{{end}}
 </form>
-<p class="muted">Ticked secrets are what this token may use; saving removes the unticked ones, all at once. A blank environment variable name uses the grey one. <code>voidgrid-secrets run</code> and the agent expose each secret under that name.</p>
+<p class="muted">A blank environment variable name uses the grey one. <code>voidgrid-secrets run</code> and the agent expose each secret under that name.</p>
 {{else}}
-<p class="muted"><a href="/secrets/new">create a secret</a> first</p>
+<p class="muted">this token can't read anything{{if not .Token.Dead}} yet{{end}}</p>
 {{end}}
-<div class="actions"><a href="/tokens">back to tokens</a> <a href="/audit?token_id={{.Token.ID}}">audit trail</a></div>
+<div class="actions"><a href="/tokens">back to tokens</a> <a href="/audit?token_id={{.Token.ID}}">audit trail</a>{{if .Token.Dead}} <a href="/tokens/{{.Token.ID}}/delete">delete token</a>{{end}}</div>
 {{end}}

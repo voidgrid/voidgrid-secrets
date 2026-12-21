@@ -94,22 +94,21 @@ func TestWebSecretRenameAndDelete(t *testing.T) {
 	}
 }
 
-func TestWebNewTokenPointsAtItsGrantPage(t *testing.T) {
+func TestWebNewTokenPointsAtItsAddScreen(t *testing.T) {
 	e := newEnv(t)
 	completeSetupDirect(t, e)
 	cookie := ownerSession(t, e)
 
 	rec := doForm(t, e.handler, "/tokens", url.Values{"description": {"my-service"}}, cookie)
-	if rec.Code != http.StatusOK {
+	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("create: %d", rec.Code)
 	}
 	toks, err := e.tokens.List(context.Background())
 	if err != nil || len(toks) != 1 {
 		t.Fatalf("tokens = %+v, %v", toks, err)
 	}
-	link := `href="/tokens/` + strconv.FormatInt(toks[0].ID, 10) + `"`
-	body := rec.Body.String()
-	if strings.Count(body, link) < 2 || !strings.Contains(body, "grant this token the secrets") {
-		t.Fatalf("create page lacks the next-step link and description link (%s): %s", link, body)
+	link := `href="/tokens/` + strconv.FormatInt(toks[0].ID, 10) + `/add"`
+	if body := get(t, e, rec.Header().Get("Location"), cookie).Body.String(); !strings.Contains(body, link) {
+		t.Fatalf("created page lacks the add-secrets link (%s): %s", link, body)
 	}
 }

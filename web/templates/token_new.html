@@ -1,0 +1,15 @@
+{{define "content"}}
+<h1>new token</h1>
+<form class="stack" method="post" action="/tokens">
+    <label>description
+        <input type="text" name="description" value="{{.Description}}">
+    </label>
+    <label>expires (end of day, {{.Zone}}) - blank = never
+        <input type="date" name="expires" value="{{.Expires}}" min="{{.MinExpires}}">
+    </label>
+    <label class="check"><input type="checkbox" name="provision" value="1"{{if .Provision}} checked{{end}}> provisioning: may list and create secrets over the API (create only)</label>
+    <button type="submit">create token</button>
+</form>
+<p class="muted">change the time zone on the <a href="/settings">settings</a> page</p>
+<div class="actions"><a href="/tokens">cancel</a></div>
+{{end}}

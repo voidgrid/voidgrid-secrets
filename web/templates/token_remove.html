@@ -1,0 +1,35 @@
+{{define "content"}}
+<h1>remove secrets from token #{{.Token.ID}}</h1>
+<p class="muted">{{.Token.Description}}</p>
+{{if .Rows}}
+<div class="flash-error">
+    <strong>!! WARNING</strong><br>
+    This token loses access to the secrets you tick.
+    <ul>
+        <li>agent: their files are deleted at its next check (within a minute by default)</li>
+        <li>run: the running app keeps the values until restarted</li>
+        <li>anything already read is not taken back; rotate the secret if it may be exposed</li>
+    </ul>
+</div>
+<p><input type="search" data-filter="remove-table" placeholder="search secrets" aria-label="search secrets" autocomplete="off"></p>
+<form class="editor" method="post" action="/tokens/{{.Token.ID}}/remove">
+    <table id="remove-table">
+        <tr><th></th><th>secret</th><th>permission</th><th>environment variable</th></tr>
+        {{range .Rows}}
+        <tr data-search="{{.Name}}">
+            <td><input type="checkbox" name="secret" value="{{.SecretID}}" data-secret="{{.SecretID}}" aria-label="remove {{.Name}}"></td>
+            <td>{{.Name}}</td>
+            <td>{{.Permission}}</td>
+            <td><code>{{if .EnvName}}{{.EnvName}}{{else}}{{.Derived}}{{end}}</code></td>
+        </tr>
+        {{end}}
+    </table>
+    <p class="muted" id="remove-table-empty" hidden>no secrets match</p>
+    <p class="muted" data-selected-count></p>
+    <div class="actions"><button class="danger" type="submit">remove selected</button> <a href="/tokens/{{.Token.ID}}">cancel</a></div>
+</form>
+{{else}}
+<p class="muted">this token has no secrets to remove</p>
+<div class="actions"><a href="/tokens/{{.Token.ID}}">back to the token</a></div>
+{{end}}
+{{end}}

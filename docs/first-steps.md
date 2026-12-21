@@ -17,22 +17,29 @@ value, rename it, or delete it. Deleting a secret also removes every token grant
 
 ## 2. Create a token for the service
 
-Go to **tokens**, enter a description (`myapp`) and **create**. The token
-is shown **once** - copy it now and save it to a file the service can read
-(for example `./myapp-voidgrid-token`). Never commit that file. Give each
-service its own token.
+Go to **tokens**, press **new token**, enter a description (`myapp`) and
+**create token**. Leave **expires** blank for a token that never expires; a
+date means the end of that day in the time zone chosen on the **settings**
+page (UTC until you choose one). The
+next screen shows the token **once** - press **copy** and save it to a file
+the service can read (for example `./myapp-voidgrid-token`). Never commit
+that file. Give each service its own token.
 
 ## 3. Grant it the secret
 
-Open the token (click its id or description in the list; right after
-creating it there is a link). Its page is one editor for everything the
-token may use: tick each secret it needs, leave permission on **read**, and
-optionally set the environment variable name (`MYAPP_DB_PASSWORD`). A blank
-name is derived from the secret's name (`db-password` becomes
-`DB_PASSWORD`) and shown in grey. Press **save**: the ticked secrets become
-the token's complete set, so unticking one removes it. A save is all or
-nothing - if a name is invalid or clashes with another, nothing changes and
-you keep what you typed.
+Press **add secrets** on that screen, or open the token later from the list.
+The add screen shows only the secrets the token doesn't have yet: tick the
+ones it needs, leave permission on **read**, optionally set the environment
+variable name (`MYAPP_DB_PASSWORD`), and press **add selected**. A blank name
+is derived from the secret's name (`db-password` becomes `DB_PASSWORD`) and
+shown in grey. A save is all or nothing - if a name is invalid or clashes
+with another, nothing changes and you keep what you typed.
+
+The token's page lists only what it can use. Change a permission or name
+there and press **save**. To take access away, use **remove secrets**.
+
+A revoked or expired token can be deleted for good with **delete**. An active
+token has to be revoked first.
 
 You can also start from the secret: on a secret's page, **add to a token**
 lists the tokens that can still take it (not revoked or expired, and without
@@ -45,9 +52,9 @@ token cuts off everything at once.
 ### Groups
 
 If several tokens need the same handful of secrets, make a **group** (the
-**groups** page) and tick its secrets. On a token's page, each group appears
-as a quick-select checkbox: ticking it ticks all the group's secrets, and you
-can still untick any of them before saving. A secret can be in several
+**groups** page) and tick its secrets. On a token's add screen, each group
+appears as a quick-select checkbox: ticking it ticks the group's secrets the
+token doesn't have yet, and you can still untick any of them before adding. A secret can be in several
 groups, and you can set them when you add the secret. Groups only help you
 tick things in the web UI. Grants, tokens and the API never refer to them, so changing or deleting a group changes no
 access.

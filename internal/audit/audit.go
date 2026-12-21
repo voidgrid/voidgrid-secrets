@@ -59,6 +59,9 @@ const (
 	TokenGrant     = "token_grant"
 	TokenUngrant   = "token_ungrant"
 	TokenGrantsSet = "token_grants_set"
+	TokenDelete    = "token_delete"
+
+	SettingsUpdate = "settings_update"
 
 	GroupCreate  = "group_create"
 	GroupRename  = "group_rename"

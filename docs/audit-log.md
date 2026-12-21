@@ -7,7 +7,9 @@ Pages and API calls that show no value (lists, metadata) aren't.
 Read it in the web UI at **`/audit`** (the "audit" link in the top bar),
 or through the API at `GET /api/v1/audit`. Machine tokens can't read it.
 
-Entries older than **14 days** are deleted - at startup and once a day.
+Entries older than **14 days** are deleted - at startup and once a day. The
+**settings** page can keep them for 7 to 365 days; choosing a shorter time
+asks you to confirm, then deletes the older entries at once.
 
 ## What's recorded
 
@@ -32,7 +34,7 @@ granted.
 
 Each entry has:
 
-- **When**, in UTC.
+- **When**, in the time zone chosen on the **settings** page (UTC by default).
 - **Actor**: you (`user`), a machine token, `anonymous` (failed sign-ins,
   setup and recovery attempts, rejected tokens), or `system` (the server
   itself, or the break-glass `recover` command).

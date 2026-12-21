@@ -24,13 +24,21 @@ func NewSessionRepo(db *DB) *SessionRepo {
 }
 
 // Create generates a new session token for userID, valid for ttl, and
-// returns the plaintext token (to be set as a cookie) and its expiry.
+// returns the plaintext token (to be set as a cookie) and its expiry. A
+// ttl of zero means the session length chosen on the settings page.
 func (r *SessionRepo) Create(ctx context.Context, userID int64, ttl time.Duration) (plaintext string, expiresAt time.Time, err error) {
 	plaintext, err = session.Generate()
 	if err != nil {
 		return "", time.Time{}, err
 	}
 	hash := crypto.HashToken(plaintext)
+	if ttl == 0 {
+		settings, err := NewSettingsRepo(r.db).Get(ctx)
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		ttl = time.Duration(settings.SessionHours) * time.Hour
+	}
 	expiresAt = time.Now().Add(ttl)
 
 	results, err := r.db.write(ctx, []Statement{

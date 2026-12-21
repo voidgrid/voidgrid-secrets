@@ -135,7 +135,7 @@ func (h *RecoverHandler) SubmitReset(w http.ResponseWriter, r *http.Request) {
 		// A password account signs in with the credentials it just set.
 		// An OIDC account has none here, and its provider may be the very
 		// thing that's gone, so the reset itself signs it in.
-		token, expiresAt, err := h.sessions.Create(r.Context(), acct.ID, session.DefaultTTL)
+		token, expiresAt, err := h.sessions.Create(r.Context(), acct.ID, 0)
 		if err != nil {
 			http.Error(w, "the reset finished, but signing you in failed - sign in with OIDC, or use one of your new recovery codes", http.StatusInternalServerError)
 			return

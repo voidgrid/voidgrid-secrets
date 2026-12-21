@@ -141,8 +141,8 @@ your reverse proxy, and `VOIDGRID_URL` in consumers.
    ```
 
    If the names you expect aren't there, the token isn't granted those
-   secrets. Open the token in the web UI (**tokens**, then the token), tick
-   them, and **save**. A token with no grants at all makes `run` fail with
+   secrets. Open the token in the web UI (**tokens**, then the token), press
+   **add secrets**, tick them, and **add selected**. A token with no grants at all makes `run` fail with
    "this token has no readable secrets" instead of starting.
 2. Remember that `docker exec` shows a fresh environment: the secrets are in
    the app's own process only. To check names without printing values:

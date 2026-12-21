@@ -10,6 +10,7 @@ package web
 import (
 	"html/template"
 	"net/http"
+	"time"
 
 	"github.com/voidgrid/voidgrid-secrets/internal/model"
 	webassets "github.com/voidgrid/voidgrid-secrets/web"
@@ -25,6 +26,22 @@ type basePage struct {
 	// path (see continueSignIn for why that's sometimes needed instead
 	// of a redirect).
 	RefreshTo string
+	// Zone is the time zone pages show times in; nil means UTC.
+	Zone *time.Location
+}
+
+// When formats a time for display, in the page's time zone.
+func (b basePage) When(t time.Time) string { return b.stamp(t, "2006-01-02 15:04 MST") }
+
+// WhenExact is When to the second.
+func (b basePage) WhenExact(t time.Time) string { return b.stamp(t, "2006-01-02 15:04:05 MST") }
+
+func (b basePage) stamp(t time.Time, layout string) string {
+	zone := b.Zone
+	if zone == nil {
+		zone = time.UTC
+	}
+	return t.In(zone).Format(layout)
 }
 
 var pages = map[string]*template.Template{}
@@ -34,7 +51,7 @@ func init() {
 		"setup_init", "setup_confirm", "setup_oidc", "setup_oidc_done",
 		"recovery_codes", "login", "signin_continue", "recover", "recover_reset",
 		"secrets_list", "secret_new", "secret_detail",
-		"tokens", "token_detail", "groups", "group_detail", "audit", "account",
+		"tokens", "token_new", "token_created", "token_detail", "token_add", "token_remove", "token_delete", "groups", "group_detail", "audit", "account", "settings", "settings_retention",
 	} {
 		pages[name] = template.Must(template.New("layout").ParseFS(
 			webassets.FS, "templates/layout.html", "templates/"+name+".html",

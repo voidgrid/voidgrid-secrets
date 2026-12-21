@@ -23,7 +23,7 @@ var ErrInvalidCredentials = errors.New("session: invalid username, password, or 
 // AttemptLimiter).
 var ErrTooManyAttempts = errors.New("session: too many failed login attempts for this account, try again later")
 
-// DefaultTTL is the default session lifetime.
+// DefaultTTL is a session lifetime for callers that need a fixed one.
 const DefaultTTL = 24 * time.Hour
 
 // UserLookup is the subset of user storage the login flow needs.
@@ -195,10 +195,7 @@ func (s *LoginService) check(ctx context.Context, username, password, totpCode s
 }
 
 func (s *LoginService) newSession(ctx context.Context, userID int64) attempt {
-	ttl := s.TTL
-	if ttl == 0 {
-		ttl = DefaultTTL
-	}
-	plaintext, expiresAt, err := s.Sessions.Create(ctx, userID, ttl)
+	// A zero TTL leaves the length to the session store (the settings page).
+	plaintext, expiresAt, err := s.Sessions.Create(ctx, userID, s.TTL)
 	return attempt{plaintext: plaintext, expiresAt: expiresAt, userID: userID, err: err}
 }

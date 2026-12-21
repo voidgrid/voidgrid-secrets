@@ -219,7 +219,7 @@ func (h *AuthHandler) claimDuringSetup(w http.ResponseWriter, r *http.Request, s
 }
 
 func (h *AuthHandler) startSession(w http.ResponseWriter, r *http.Request, userID int64) bool {
-	token, expiresAt, err := h.sessions.Create(r.Context(), userID, session.DefaultTTL)
+	token, expiresAt, err := h.sessions.Create(r.Context(), userID, 0)
 	if err != nil {
 		http.Error(w, "failed to create session", http.StatusInternalServerError)
 		return false

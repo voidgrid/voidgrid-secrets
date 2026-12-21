@@ -24,6 +24,10 @@ var ErrInvalidEnvName = errors.New("storage: invalid environment variable name")
 // token's grants - `voidgrid-secrets run` couldn't expose both.
 var ErrEnvNameTaken = errors.New("storage: environment variable name already used by another grant on this token")
 
+// ErrTokenActive is returned by Delete for a token that is neither revoked
+// nor expired.
+var ErrTokenActive = errors.New("storage: token is still active")
+
 // TokenRepo provides access to machine tokens and their per-secret grants.
 // It implements token.Authenticator.
 type TokenRepo struct {
@@ -387,6 +391,62 @@ func (r *TokenRepo) RemoveGrant(ctx context.Context, tokenID, secretID int64) er
 		return fmt.Errorf("%w: token %d has no grant on secret %d", ErrNotFound, tokenID, secretID)
 	}
 	return nil
+}
+
+// RemoveGrants takes away a token's grants on the given secrets in one
+// statement, leaving its other grants as they are. It returns the ids that
+// had a grant and were removed.
+func (r *TokenRepo) RemoveGrants(ctx context.Context, tokenID int64, secretIDs []int64) ([]int64, error) {
+	grants, err := r.ListGrants(ctx, tokenID)
+	if err != nil {
+		return nil, err
+	}
+	asked := map[int64]bool{}
+	for _, id := range secretIDs {
+		asked[id] = true
+	}
+	var removed []int64
+	args := []interface{}{tokenID}
+	var marks []string
+	for _, g := range grants {
+		if asked[g.SecretID] {
+			removed = append(removed, g.SecretID)
+			args, marks = append(args, g.SecretID), append(marks, "?")
+		}
+	}
+	if len(removed) == 0 {
+		return nil, nil
+	}
+	results, err := r.db.write(ctx, []Statement{{
+		Query:     `DELETE FROM machine_token_grants WHERE token_id = ? AND secret_id IN (` + strings.Join(marks, ",") + `)`,
+		Arguments: args,
+	}})
+	if err := writeErr("remove grants", results, err); err != nil {
+		return nil, err
+	}
+	return removed, nil
+}
+
+// Delete permanently removes a revoked or expired token and its grants. It
+// returns ErrTokenActive for a token that still works - revoke it first -
+// and ErrNotFound if there is no such token. Token ids are never reused, so
+// audit entries naming a deleted token stay unambiguous.
+func (r *TokenRepo) Delete(ctx context.Context, id int64) error {
+	results, err := r.db.write(ctx, []Statement{{
+		Query: `DELETE FROM machine_tokens WHERE id = ?
+			AND (revoked_at IS NOT NULL OR (expires_at IS NOT NULL AND expires_at <= ?))`,
+		Arguments: []interface{}{id, nowTimestamp()},
+	}})
+	if err := writeErr("delete token", results, err); err != nil {
+		return err
+	}
+	if results[0].RowsAffected > 0 {
+		return nil
+	}
+	if _, err := r.Get(ctx, id); err != nil {
+		return err
+	}
+	return ErrTokenActive
 }
 
 // List returns every machine token, newest first.

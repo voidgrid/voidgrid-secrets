@@ -21,6 +21,7 @@ type Deps struct {
 	Groups       *GroupsHandler
 	Audit        *AuditHandler
 	Account      *AccountHandler
+	Settings     *SettingsHandler
 }
 
 // NewRouter builds the web UI's router: the setup wizard (reachable only
@@ -80,7 +81,15 @@ func NewRouter(deps Deps) http.Handler {
 
 			r.Get("/tokens", deps.Tokens.List)
 			r.Post("/tokens", deps.Tokens.SubmitCreate)
+			r.Get("/tokens/new", deps.Tokens.ShowNew)
 			r.Get("/tokens/{id}", deps.Tokens.Detail)
+			r.Get("/tokens/{id}/created", deps.Tokens.Created)
+			r.Get("/tokens/{id}/add", deps.Tokens.ShowAdd)
+			r.Post("/tokens/{id}/add", deps.Tokens.SubmitAdd)
+			r.Get("/tokens/{id}/remove", deps.Tokens.ShowRemove)
+			r.Post("/tokens/{id}/remove", deps.Tokens.SubmitRemove)
+			r.Get("/tokens/{id}/delete", deps.Tokens.ShowDelete)
+			r.Post("/tokens/{id}/delete", deps.Tokens.SubmitDelete)
 			r.Post("/tokens/{id}/revoke", deps.Tokens.SubmitRevoke)
 			r.Post("/tokens/{id}/grants", deps.Tokens.SubmitGrants)
 
@@ -92,6 +101,9 @@ func NewRouter(deps Deps) http.Handler {
 			r.Post("/groups/{id}/members", deps.Groups.SubmitMembers)
 
 			r.Get("/audit", deps.Audit.List)
+
+			r.Get("/settings", deps.Settings.Show)
+			r.Post("/settings", deps.Settings.Submit)
 
 			r.Get("/account", deps.Account.Show)
 			r.Post("/account/recovery-codes", deps.Account.SubmitRegenerate)

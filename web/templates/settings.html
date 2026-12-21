@@ -1,0 +1,28 @@
+{{define "content"}}
+<h1>settings</h1>
+{{if .Saved}}<p class="flash-info">settings saved</p>{{end}}
+<form class="stack" method="post" action="/settings">
+    <label>time zone - times are shown in it and expiry dates follow it
+        <select name="time_zone">
+            {{range .Zones}}<option value="{{.}}"{{if eq . $.Settings.TimeZone}} selected{{end}}>{{.}}</option>{{end}}
+        </select>
+    </label>
+    <label>keep the audit log for
+        <select name="audit_retention_days">
+            {{range .Retention}}<option value="{{.}}"{{if eq . $.Settings.AuditRetentionDays}} selected{{end}}>{{.}} days</option>{{end}}
+        </select>
+    </label>
+    <label>stay signed in for (applies to new sign-ins)
+        <select name="session_hours">
+            {{range .Sessions}}<option value="{{.Value}}"{{if eq .Value $.Settings.SessionHours}} selected{{end}}>{{.Label}}</option>{{end}}
+        </select>
+    </label>
+    <label>default permission when giving a token a secret
+        <select name="default_permission">
+            <option value="read"{{if eq .Settings.DefaultPermission "read"}} selected{{end}}>read</option>
+            <option value="write"{{if eq .Settings.DefaultPermission "write"}} selected{{end}}>write</option>
+        </select>
+    </label>
+    <button type="submit">save settings</button>
+</form>
+{{end}}

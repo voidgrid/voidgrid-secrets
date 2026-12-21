@@ -53,15 +53,24 @@ function syncGroups() {
   });
 }
 
-// The header checkbox on the grant table ticks or unticks every secret;
-// it shows ticked when all are, partly ticked when only some are.
+// The "select all shown" box ticks or unticks every secret the search
+// leaves visible; it shows ticked when all of those are, partly ticked
+// when only some are.
+function shownSecrets() {
+  return Array.from(document.querySelectorAll("[data-secret]")).filter((b) => !b.closest("tr[hidden]"));
+}
+
 function syncSelectAll() {
+  const count = document.querySelector("[data-selected-count]");
+  if (count) {
+    count.textContent = document.querySelectorAll("[data-secret]:checked").length + " selected";
+  }
   const all = document.querySelector("[data-select-all]");
   if (!all) {
     return;
   }
-  const boxes = document.querySelectorAll("[data-secret]");
-  const on = Array.from(boxes).filter((b) => b.checked).length;
+  const boxes = shownSecrets();
+  const on = boxes.filter((b) => b.checked).length;
   all.checked = boxes.length > 0 && on === boxes.length;
   all.indeterminate = on > 0 && on < boxes.length;
 }
@@ -69,13 +78,11 @@ function syncSelectAll() {
 document.addEventListener("change", (event) => {
   const box = event.target;
   if (box.matches("[data-select-all]")) {
-    document.querySelectorAll("[data-secret]").forEach((b) => {
+    shownSecrets().forEach((b) => {
       b.checked = box.checked;
     });
     box.indeterminate = false;
     syncGroups();
-  }
-  if (box.matches("[data-secret], [data-group-members]")) {
     syncSelectAll();
   }
   if (box.matches("[data-group-members]")) {
@@ -89,6 +96,7 @@ document.addEventListener("change", (event) => {
   }
   if (box.matches("[data-secret], [data-group-members]")) {
     syncGroups();
+    syncSelectAll();
   }
 });
 
@@ -130,10 +138,52 @@ function applyFilter(box) {
 document.addEventListener("input", (event) => {
   if (event.target.matches("[data-filter]")) {
     applyFilter(event.target);
+    syncSelectAll();
   }
 });
 
 // A browser may restore a typed search on reload without an input event.
 document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll("[data-filter]").forEach(applyFilter);
+  syncSelectAll();
+});
+
+// "copy" buttons put an element's text on the clipboard. The clipboard API
+// only exists over HTTPS or on localhost, so plain HTTP falls back to the
+// older copy command. If both fail the text is left selected.
+function selectText(element) {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+async function copyText(element) {
+  if (window.isSecureContext && navigator.clipboard) {
+    try {
+      await navigator.clipboard.writeText(element.textContent);
+      return true;
+    } catch {
+      // Fall through to the older command.
+    }
+  }
+  selectText(element);
+  return document.execCommand("copy");
+}
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-copy]");
+  if (!button) {
+    return;
+  }
+  const target = document.getElementById(button.dataset.copy);
+  const status = document.getElementById(button.dataset.copy + "-status");
+  if (await copyText(target)) {
+    button.textContent = "copied";
+    status.textContent = "";
+  } else {
+    selectText(target);
+    status.textContent = "could not copy - the token is selected, press Ctrl+C";
+  }
 });

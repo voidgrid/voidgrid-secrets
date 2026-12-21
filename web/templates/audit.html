@@ -12,12 +12,12 @@
     </label>
     <button type="submit">filter</button>
 </form>
-<p class="muted"><a href="/audit">clear filters</a> - newest first, times in UTC, kept for 14 days</p>
+<p class="muted"><a href="/audit">clear filters</a> - newest first, times in {{.Zone}}, kept for {{.RetentionDays}} days</p>
 <table>
     <tr><th>time</th><th>actor</th><th>action</th><th>resource</th><th>details</th></tr>
     {{range .Rows}}
     <tr>
-        <td class="mono">{{.At.UTC.Format "2006-01-02 15:04:05"}}</td>
+        <td class="mono">{{$.WhenExact .At}}</td>
         <td>{{if eq .ActorType "token"}}<a href="/audit?token_id={{.ActorID}}">{{.Actor}}</a>{{else}}{{.Actor}}{{end}}</td>
         <td><a href="/audit?action={{.Action}}">{{.Action}}</a></td>
         <td>{{if and (eq .ResourceType "token") .ResourceID}}<a href="/audit?token_id={{.ResourceID}}">{{.Resource}}</a>{{else}}{{.Resource}}{{end}}</td>
