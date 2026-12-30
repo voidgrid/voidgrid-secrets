@@ -113,6 +113,11 @@ func TestCheckDB(t *testing.T) {
 	db.Close()
 	check("after the server closed it")
 
+	t.Chdir(filepath.Dir(path))
+	if err := runCheckDB([]string{"-db", filepath.Base(path)}); err != nil {
+		t.Errorf("a relative path: %v", err)
+	}
+
 	if err := os.WriteFile(path, []byte("this is not a database, just some text"), 0o600); err != nil {
 		t.Fatal(err)
 	}

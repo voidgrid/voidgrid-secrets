@@ -16,6 +16,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,7 +24,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // pure-Go SQLite driver: keeps the binary static (no cgo)
+	_ "github.com/ncruces/go-sqlite3/driver" // SQLite without cgo: keeps the binary static
 )
 
 // DB is an open SQLite database.
@@ -43,9 +44,12 @@ func Open(path string) (*DB, error) {
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "synchronous(FULL)")
 	q.Add("_txlock", "immediate")
-	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String()
+	dsn, err := fileDSN(path, q)
+	if err != nil {
+		return nil, err
+	}
 
-	d, err := sql.Open("sqlite", dsn)
+	d, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("storage: open database: %w", err)
 	}
@@ -70,6 +74,30 @@ func Open(path string) (*DB, error) {
 	return &DB{sql: d}, nil
 }
 
+// fileDSN names the database file for the driver, which would read a
+// relative path as starting at the root directory.
+func fileDSN(path string, q url.Values) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("storage: resolve %s: %w", path, err)
+	}
+	return (&url.URL{Scheme: "file", Path: abs, RawQuery: q.Encode()}).String(), nil
+}
+
+// SQLiteVersion returns the version of the SQLite built into this program.
+func SQLiteVersion(ctx context.Context) (string, error) {
+	d, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		return "", fmt.Errorf("storage: sqlite version: %w", err)
+	}
+	defer func() { _ = d.Close() }()
+	var v string
+	if err := d.QueryRowContext(ctx, "SELECT sqlite_version()").Scan(&v); err != nil {
+		return "", fmt.Errorf("storage: sqlite version: %w", err)
+	}
+	return v, nil
+}
+
 // OpenReadOnly opens an existing database for looking only: it creates
 // nothing, changes nothing and works while the server has the file open.
 func OpenReadOnly(path string) (*DB, error) {
@@ -80,9 +108,12 @@ func OpenReadOnly(path string) (*DB, error) {
 	q.Add("mode", "ro")
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "query_only(1)")
-	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String()
+	dsn, err := fileDSN(path, q)
+	if err != nil {
+		return nil, err
+	}
 
-	d, err := sql.Open("sqlite", dsn)
+	d, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("storage: open database: %w", err)
 	}
@@ -241,6 +272,9 @@ func assign(dest, v any) error {
 		n, ok := asInt(v)
 		if !ok {
 			return fmt.Errorf("cannot store %T in int", v)
+		}
+		if strconv.IntSize == 32 && (n < math.MinInt32 || n > math.MaxInt32) {
+			return fmt.Errorf("%d does not fit in int", n)
 		}
 		*d = int(n)
 	case *bool:

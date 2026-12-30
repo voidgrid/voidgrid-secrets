@@ -5,8 +5,7 @@
 #   --target hardened   Docker Hardened Images' static base: no shell, no
 #                       tools. The suggested one. Pulling the base needs
 #                       `docker login dhi.io` (a free Docker account).
-#   --target alpine     Alpine, with a shell and the sqlite3 command-line
-#                       tool, for troubleshooting.
+#   --target alpine     Alpine, with a shell, for troubleshooting.
 #
 # Both hold the same binary, user, paths and healthcheck, so one can be
 # swapped for the other on the same data. The database is a single SQLite
@@ -43,7 +42,7 @@ RUN mkdir -p /rootfs/data /rootfs/secrets /rootfs/export /rootfs/tmp && \
     chmod 1777 /rootfs/tmp
 
 FROM alpine:3.25 AS alpine
-RUN apk upgrade --no-cache && apk add --no-cache ca-certificates sqlite && \
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates && \
     addgroup -g 1000 voidgrid && \
     adduser -D -H -u 1000 -G voidgrid voidgrid
 COPY --from=builder /out/voidgrid-secrets /usr/local/bin/voidgrid-secrets
@@ -62,7 +61,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
 ENTRYPOINT ["/usr/local/bin/voidgrid-secrets"]
 
 # Keep everything from USER down the same as in the alpine stage above.
-FROM dhi.io/static:20250419-debian13 AS hardened
+FROM dhi.io/static:20250419-debian13@sha256:a8b4393a4c9022a9cd165ccb713bb5bb9cd6c847e5e93015c9b37c82cd6ef83c AS hardened
 COPY --from=builder /out/voidgrid-secrets /usr/local/bin/voidgrid-secrets
 COPY --from=builder /rootfs/tmp /tmp
 COPY --from=builder --chown=1000:1000 /rootfs/data /data

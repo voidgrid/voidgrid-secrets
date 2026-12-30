@@ -18,7 +18,7 @@ Something not working? See [troubleshooting.md](troubleshooting.md).
 | Tag ends in | What it is |
 | --- | --- |
 | `-hardened` | Suggested. Built on [Docker Hardened Images](https://docs.docker.com/dhi/): the program, certificates and time zones, with no shell or other tools for an intruder to use |
-| `-alpine` | The same program on Alpine Linux, with a shell and `sqlite3`, for troubleshooting |
+| `-alpine` | The same program on Alpine Linux, with a shell, for troubleshooting |
 
 Every tag has one of the two endings: `v1.0.0-hardened`, `latest-hardened`
 (newest stable release), `beta-hardened` (newest release of any kind), and
@@ -289,16 +289,10 @@ It ends with `ok` for a healthy file, and prints each problem and fails
 otherwise. Add `-db FILE` to check another file, such as a backup. The counts
 are a quick way to compare a copy with its original.
 
-To look further, the `-alpine` image has the `sqlite3` command-line tool. Open
-the database **read-only**:
-
-```sh
-docker compose exec voidgrid-secrets sqlite3 -readonly /data/voidgrid.db "PRAGMA integrity_check"
-```
-
-Secret names, token
+To look further, [take a backup](#backup-and-restore) and open that copy with
+any SQLite tool. Neither image includes one. Secret names, token
 descriptions and the audit log are readable; secret values are stored
-encrypted and show as ciphertext. **Don't write with it.** The app keeps
+encrypted and show as ciphertext. **Don't edit the live database.** The app keeps
 rules the database can't (encryption bound to each row, audit entries,
 at-most-one account); change things through the web UI or API, and restore a
 backup if you need to go back.

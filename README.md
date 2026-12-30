@@ -144,8 +144,10 @@ before it publishes anything. A release is blocked by:
 - an open high or critical CodeQL alert on `main`, or a commit CodeQL hasn't
   looked at yet
 
-Every Monday the code and the newest published images are checked again, and
-OpenSSF Scorecard grades how the repo is run.
+Every Monday the code and the newest published images are checked again,
+`scripts/sqlite-current.sh` checks that the SQLite built into the program is
+the newest release (the scanners can't see it), and OpenSSF Scorecard grades
+how the repo is run.
 
 ### Migrations
 
