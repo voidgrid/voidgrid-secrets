@@ -53,6 +53,32 @@ func (db *DB) CheckIntegrity(ctx context.Context) ([]string, error) {
 	return problems, nil
 }
 
+// Count is how many rows one kind of record has.
+type Count struct {
+	Name string
+	Rows int64
+}
+
+// Counts returns how many secrets, tokens, grants and audit entries there
+// are, to compare a copy with its original.
+func (db *DB) Counts(ctx context.Context) ([]Count, error) {
+	kinds := []struct{ name, query string }{
+		{"secrets", "SELECT count(*) FROM secrets"},
+		{"tokens", "SELECT count(*) FROM machine_tokens"},
+		{"grants", "SELECT count(*) FROM machine_token_grants"},
+		{"audit entries", "SELECT count(*) FROM audit_log"},
+	}
+	counts := make([]Count, 0, len(kinds))
+	for _, k := range kinds {
+		c := Count{Name: k.name}
+		if err := db.sql.QueryRowContext(ctx, k.query).Scan(&c.Rows); err != nil {
+			return nil, fmt.Errorf("storage: count %s: %w", k.name, err)
+		}
+		counts = append(counts, c)
+	}
+	return counts, nil
+}
+
 // BackupTo writes a consistent, standalone copy of the database to path
 // (which must not exist) with mode 0600, while the server keeps running.
 func (db *DB) BackupTo(ctx context.Context, path string) error {

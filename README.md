@@ -16,6 +16,9 @@ actually do the dishes, or summon Abraxas in the middle of your bathroom whilst 
 wouldn't want you blaming me for any of that. And for the loved of the gods ***DO NOT*** expose this to the
 open Internet.
 
+**No independent review:** nobody outside this project has audited the code, including the encryption and
+sign-in. Found a security problem? See [SECURITY.md](SECURITY.md).
+
 ## Requirements
 
 - Docker - the only thing needed to run, build, or develop this project.
@@ -31,7 +34,9 @@ open Internet.
 ## Quick start
 
 The image is published at `ghcr.io/voidgrid/voidgrid-secrets` and runs
-unprivileged as UID/GID 1000.
+unprivileged as UID/GID 1000. Every tag ends in `-hardened` (suggested: no
+shell or tools) or `-alpine` (both, for troubleshooting); see
+[Which image](docs/deployment.md#which-image).
 
 1. Generate the root encryption key (once):
 
@@ -106,11 +111,12 @@ script under `scripts/`:
 | `make vet` | `go vet` (`scripts/vet.sh`) |
 | `make test` | `go test -race ./...` (`scripts/test.sh`) |
 | `make lint` | golangci-lint (`scripts/lint.sh`) |
+| `make vuln` | govulncheck: known vulnerabilities the code can reach (`scripts/vuln.sh`) |
 | `make lint-workflows` | actionlint on the GitHub Actions workflows (`scripts/actionlint.sh`) |
 | `make fmt` | gofumpt (`scripts/fmt.sh`) |
 | `make live-test` | Live tests against a real OIDC provider (`scripts/live-test.sh`) |
 | `make run` | Builds, then runs the binary directly |
-| `make docker-build` | Builds the full container image |
+| `make docker-build` | Builds the `-alpine` image (the hardened one needs `docker login dhi.io`) |
 | `make dev` | Local app dev loop against a SQLite file (`scripts/dev.sh`) |
 
 Tests gate the image: the Dockerfile's build stage runs `go vet` and
@@ -125,6 +131,24 @@ anything is still `CHANGEME`.
 Build/test/lint output is logged in full under `.dev/logs/` (gitignored);
 only a short pass/fail result prints to the terminal.
 
+### Checks and releases
+
+Every push runs the tests, both linters, govulncheck and CodeQL, then builds
+both images, starts them on the same data (`scripts/smoke-images.sh`) and
+scans them with grype (`scripts/scan-image.sh`). A version tag does the same
+before it publishes anything. A release is blocked by:
+
+- a failing test, lint finding or vulnerability the code can reach
+- a high or critical vulnerability in either image that has a fix. An
+  exception goes in `.grype.yaml` with a reason and a last day
+- an open high or critical CodeQL alert on `main`, or a commit CodeQL hasn't
+  looked at yet
+
+Every Monday the code and the newest published images are checked again,
+`scripts/sqlite-current.sh` checks that the SQLite built into the program is
+the newest release (the scanners can't see it), and OpenSSF Scorecard grades
+how the repo is run.
+
 ### Migrations
 
 Schema changes are numbered SQL files in `migrations/` (`0003_name.sql`),
@@ -138,3 +162,7 @@ body ends each of its statements with `;`, so the split cuts it short and
 the migration fails with `incomplete input`. Nothing uses triggers; keep
 that logic in Go. The test suite runs every migration, so this shows up as
 a failing test, never in production.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

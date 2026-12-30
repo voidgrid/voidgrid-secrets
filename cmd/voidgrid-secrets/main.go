@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
 
 	"github.com/voidgrid/voidgrid-secrets/internal/config"
 	"github.com/voidgrid/voidgrid-secrets/internal/crypto"
+	"github.com/voidgrid/voidgrid-secrets/internal/storage"
 	"github.com/voidgrid/voidgrid-secrets/internal/version"
 )
 
@@ -23,8 +25,14 @@ func main() {
 		err = runBackup(os.Args[2:])
 	case len(os.Args) > 1 && os.Args[1] == "recover":
 		err = runRecover(os.Args[2:])
+	case len(os.Args) > 1 && os.Args[1] == "healthcheck":
+		err = runHealthcheck(os.Args[2:])
+	case len(os.Args) > 1 && os.Args[1] == "export":
+		err = runExport(os.Args[2:])
+	case len(os.Args) > 1 && os.Args[1] == "check-db":
+		err = runCheckDB(os.Args[2:])
 	case len(os.Args) > 1 && os.Args[1] == "version":
-		fmt.Println(version.Version)
+		err = runVersion(os.Args[2:])
 	default:
 		err = run()
 	}
@@ -32,6 +40,26 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// runVersion prints this program's version, or with -sqlite that of the
+// SQLite built into it, which image scanners can't see.
+func runVersion(args []string) error {
+	fs := flag.NewFlagSet("version", flag.ContinueOnError)
+	sqlite := fs.Bool("sqlite", false, "print the version of the built-in SQLite instead")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if !*sqlite {
+		fmt.Println(version.Version)
+		return nil
+	}
+	v, err := storage.SQLiteVersion(context.Background())
+	if err != nil {
+		return err
+	}
+	fmt.Println(v)
+	return nil
 }
 
 func run() error {

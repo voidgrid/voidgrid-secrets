@@ -1,66 +1,105 @@
 name: Build and push to ghcr.io
 
-# Tag rules:
-# - A hyphen in the tag marks a pre-release (e.g. v0.2.0-rc1): pushes
-#   :<tag> and :beta only.
-# - A tag with no hyphen is stable (e.g. v0.2.0): pushes :<tag>, :latest,
-#   and :beta.
-# - Exact version tags never move - protect v* tags with a ruleset
-#   (no force-push, no deletion) so a tag can't be silently reused for a
-#   different image. That's a repo setting, not something this workflow
-#   file can enforce on its own.
-# - Needs repo secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (a read-only
-#   Docker Hub access token): anonymous pulls of the base images are rate
-#   limited per runner IP, and the shared runner pool exhausts that.
+# A version tag publishes two images holding the same program. There is no
+# tag without -hardened or -alpine on the end.
+#
+#   v1.0.0-beta.1  ->  :v1.0.0-beta.1-hardened, :beta-hardened
+#                      (a hyphen marks a pre-release)
+#   v1.0.0         ->  the same, plus :latest-hardened
+#
+# and all of them again with -alpine. The plain :beta and :latest from before
+# v1 no longer move.
+#
+# Nothing is pushed until the tests, lint, vulnerability check and CodeQL
+# gate have passed and both images have been started and scanned.
+#
+# - Exact version tags never move: a ruleset on v* tags (no force-push, no
+#   deletion) stops a tag being reused for a different image.
+# - DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (a read-only Docker access token)
+#   pull the base images: dhi.io always wants a login, and anonymous Docker
+#   Hub pulls are rate limited per runner IP.
 on:
   push:
     tags: ["v*"]
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
-  build-and-push:
+  checks:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: read
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: CodeQL
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/codeql-gate.sh "${GITHUB_SHA}"
+      - name: Lint
+        run: scripts/lint.sh
+      - name: Known vulnerabilities in the code
+        run: scripts/vuln.sh
 
-      - name: Log in to Docker Hub (base image pulls)
-        uses: docker/login-action@v4
+  # The image build itself runs vet and the tests.
+  images:
+    needs: checks
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Log in to Docker Hardened Images
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: dhi.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "IMAGE=${image}" >> "${GITHUB_ENV}"
+          for v in hardened alpine; do
+            docker build --target "${v}" -t "${image}:${TAG}-${v}" -f deploy/docker/Dockerfile \
+              --build-arg "VERSION=${TAG}" \
+              --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+              --label "org.opencontainers.image.version=${TAG}" \
+              --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+              --label "org.opencontainers.image.licenses=MIT" .
+          done
+      - name: Start both on the same data
+        run: scripts/smoke-images.sh "${IMAGE}:${TAG}-hardened" "${IMAGE}:${TAG}-alpine"
+      - name: Scan hardened
+        run: scripts/scan-image.sh "${IMAGE}:${TAG}-hardened"
+      - name: Scan alpine
+        run: scripts/scan-image.sh "${IMAGE}:${TAG}-alpine"
 
       - name: Log in to ghcr.io
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Compute image tags
-        id: tags
+      - name: Push
         run: |
-          set -euo pipefail
-          TAG="${GITHUB_REF#refs/tags/}"
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
-          TAGS="$IMAGE:$TAG"
-          if [[ "$TAG" == *-* ]]; then
-            TAGS="$TAGS,$IMAGE:beta"
-          else
-            TAGS="$TAGS,$IMAGE:latest,$IMAGE:beta"
-          fi
-          echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
-          echo "version=$TAG" >> "$GITHUB_OUTPUT"
-
-      - name: Build and push
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: deploy/docker/Dockerfile
-          push: true
-          tags: ${{ steps.tags.outputs.tags }}
-          build-args: |
-            VERSION=${{ steps.tags.outputs.version }}
+          case "${TAG}" in
+            *-*) aliases="beta" ;;
+            *)   aliases="latest beta" ;;
+          esac
+          for v in hardened alpine; do
+            docker push "${IMAGE}:${TAG}-${v}"
+            for a in ${aliases}; do
+              docker tag "${IMAGE}:${TAG}-${v}" "${IMAGE}:${a}-${v}"
+              docker push "${IMAGE}:${a}-${v}"
+            done
+          done

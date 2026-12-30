@@ -1,0 +1,8 @@
+# Findings scripts/scan-image.sh may ignore. Every entry needs a reason and
+# a last day in a comment on its own line, or the scan fails; it also fails
+# once that day has passed. Write entries exactly like this:
+#
+#   ignore:
+#     - vulnerability: CVE-2026-00000  # until 2027-01-31: why this can't affect us
+#
+ignore: []
