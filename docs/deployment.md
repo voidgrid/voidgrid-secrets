@@ -1,7 +1,7 @@
 # Deployment
 
-voidgrid-secrets ships as one container image,
-`ghcr.io/voidgrid/voidgrid-secrets`. It runs one process, the app, which
+voidgrid-secrets ships as a container image,
+`ghcr.io/voidgrid/voidgrid-secrets`, in [two variants](#which-image). It runs one process, the app, which
 keeps everything in a single SQLite file (`/data/voidgrid.db`). The image is
 x86_64 only for now. Pin a specific version tag for anything you rely on.
 
@@ -12,6 +12,24 @@ database? Do the one-time export in [Moving from rqlite](#moving-from-rqlite)
 before upgrading.
 
 Something not working? See [troubleshooting.md](troubleshooting.md).
+
+## Which image
+
+| Tag ends in | What it is |
+| --- | --- |
+| `-hardened` | Suggested. Built on [Docker Hardened Images](https://docs.docker.com/dhi/): the program, certificates and time zones, with no shell or other tools for an intruder to use |
+| `-alpine` | The same program on Alpine Linux, with a shell and `sqlite3`, for troubleshooting |
+
+Every tag has one of the two endings: `v1.0.0-hardened`, `latest-hardened`
+(newest stable release), `beta-hardened` (newest release of any kind), and
+the same with `-alpine`. The plain `:beta` and `:latest` tags from before v1
+**no longer get updates**.
+
+Both hold the same program, user, folders and health check. To swap, change
+the ending of the tag, **keep the version the same**, and run `docker compose
+up -d voidgrid-secrets`. Your data isn't touched. For a shell without
+restarting anything, see
+[troubleshooting.md](troubleshooting.md#i-need-a-shell-in-the-hardened-image).
 
 ## 1. Generate the root key
 
@@ -28,7 +46,7 @@ docker compose -f examples/docker-compose.yml run --rm --entrypoint /usr/local/b
 Or with plain `docker run`:
 
 ```sh
-docker run --rm --entrypoint /usr/local/bin/voidgrid-secrets -v voidgrid-root-key:/run/secrets ghcr.io/voidgrid/voidgrid-secrets:beta keygen -path /run/secrets/voidgrid-root-key
+docker run --rm --entrypoint /usr/local/bin/voidgrid-secrets -v voidgrid-root-key:/run/secrets ghcr.io/voidgrid/voidgrid-secrets:beta-hardened keygen -path /run/secrets/voidgrid-root-key
 ```
 
 **Back up the `voidgrid-root-key` volume like any other secret
@@ -50,7 +68,7 @@ contain it), mount it as a Compose secret. The app already looks for it at
 Generate the key on the host, into a directory UID 1000 can write to:
 
 ```sh
-docker run --rm --user 1000:1000 -v "$PWD/keys":/k ghcr.io/voidgrid/voidgrid-secrets:beta keygen -path /k/voidgrid-root-key
+docker run --rm --user 1000:1000 -v "$PWD/keys":/k ghcr.io/voidgrid/voidgrid-secrets:beta-hardened keygen -path /k/voidgrid-root-key
 ```
 
 That creates `keys/voidgrid-root-key` owned by UID 1000 with mode `0600`. If
@@ -107,11 +125,24 @@ docker compose -f examples/docker-compose.yml up -d
 Or:
 
 ```sh
-docker run -d --name voidgrid-secrets --user 1000:1000 -p 8780:8780 -v voidgrid-data:/data -v voidgrid-root-key:/run/secrets ghcr.io/voidgrid/voidgrid-secrets:beta
+docker run -d --name voidgrid-secrets --user 1000:1000 -p 8780:8780 -v voidgrid-data:/data -v voidgrid-root-key:/run/secrets ghcr.io/voidgrid/voidgrid-secrets:beta-hardened
 ```
 
 `/data` holds the SQLite database; `/run/secrets` holds the root key. Back
 up both volumes.
+
+The example compose file also locks the container down, and either variant
+works with it:
+
+```yaml
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+```
+
+`/data` stays writable, because it is a volume. `/tmp` is needed for `backup`.
 
 ## 3. HTTPS, or a trusted network
 
@@ -247,18 +278,25 @@ it when you mean to. Restore the database and the key from the same backup.
 
 ## Looking inside the database
 
-The image includes the `sqlite3` command-line tool. Open the database
-**read-only** - it is safe while the server runs - to check on it:
+`check-db` checks the file and counts what it holds. It opens the database
+read-only, so it is safe while the server runs:
 
 ```sh
-docker compose exec voidgrid-secrets sqlite3 -readonly /data/voidgrid.db "SELECT (SELECT count(*) FROM secrets) AS secrets, (SELECT count(*) FROM machine_tokens) AS tokens, (SELECT count(*) FROM machine_token_grants) AS grants, (SELECT count(*) FROM audit_log) AS audit"
+docker compose exec voidgrid-secrets voidgrid-secrets check-db
 ```
+
+It ends with `ok` for a healthy file, and prints each problem and fails
+otherwise. Add `-db FILE` to check another file, such as a backup. The counts
+are a quick way to compare a copy with its original.
+
+To look further, the `-alpine` image has the `sqlite3` command-line tool. Open
+the database **read-only**:
 
 ```sh
 docker compose exec voidgrid-secrets sqlite3 -readonly /data/voidgrid.db "PRAGMA integrity_check"
 ```
 
-The second prints `ok` for a healthy file. Secret names, token
+Secret names, token
 descriptions and the audit log are readable; secret values are stored
 encrypted and show as ciphertext. **Don't write with it.** The app keeps
 rules the database can't (encryption bound to each row, audit entries,
@@ -304,7 +342,7 @@ you set them.
 
 1. Back up (above). Coming from `v0.1.0-beta.5` or earlier? Follow
    [Moving from rqlite](#moving-from-rqlite) instead - it is a one-time step.
-2. Change the image tag in your compose file (or keep `:beta`), then:
+2. Change the image tag in your compose file, then:
 
 ```sh
 docker compose pull voidgrid-secrets; docker compose up -d voidgrid-secrets
@@ -315,13 +353,32 @@ to do. They only go forward: to go back to an older version, restore the
 backup you took first. Check the release notes for changes that need your
 attention, such as a changed port or setting.
 
-Upgrading from `v0.1.0-beta.1`: the default port changed from 8443 to
+### From v0.1.0 to v1
+
+- **The image tag needs an ending**: `:beta` becomes `:beta-hardened` or
+  `:beta-alpine` ([Which image](#which-image)). Plain `:beta` stays at the last
+  `v0.1.0` release.
+- **Compose files that use tools from this image** need a changed line with
+  `-hardened`. The new lines work with `-alpine` too:
+
+  | Before | Now |
+  | --- | --- |
+  | `entrypoint: ["cp", "/usr/local/bin/voidgrid-secrets", "/export/voidgrid-secrets"]` | `command: ["export", "/export"]` |
+  | `test: ["CMD", "test", "-f", "/tmp/voidgrid-agent-ready"]` | `test: ["CMD", "/usr/local/bin/voidgrid-secrets", "healthcheck", "-agent"]` |
+  | your own health check with `wget` | remove it: the image has one |
+
+  Remove the old `entrypoint` line of the helper service, or `command` is
+  passed to `cp`. Containers that mount the server's `data/bin` need no change.
+
+### From v0.1.0-beta.1
+
+The default port changed from 8443 to
 8780. Update the published port in your compose file and any reverse
 proxy, and `VOIDGRID_URL` in consumers.
 
 ## Health
 
-The image has a built-in healthcheck: it asks the app for
+The image has a built-in healthcheck, `voidgrid-secrets healthcheck`: it asks the app for
 `/api/v1/setup/status`, which only answers once the app has opened and
 migrated its database. `docker ps` shows `healthy`, and other services can wait for
 it with `depends_on: voidgrid-secrets: condition: service_healthy`.

@@ -16,11 +16,20 @@
 
 services:
   voidgrid-secrets:
-    # Pin this to a specific version tag for anything you rely on.
-    image: ghcr.io/voidgrid/voidgrid-secrets:beta
+    # -hardened has no shell or tools; -alpine has both, for troubleshooting.
+    # Pin this to a specific version for anything you rely on, for example
+    # v1.0.0-hardened.
+    image: ghcr.io/voidgrid/voidgrid-secrets:beta-hardened
     # Runs unprivileged; the image itself also defaults to this user.
     user: "1000:1000"
     restart: unless-stopped
+    # Nothing outside /data, /run/secrets and /tmp can be written, and the
+    # container can't gain privileges.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     # Published on all interfaces so other machines on your network can
     # reach it. If only a reverse proxy on this same host talks to it,
     # use the loopback-only form instead.
@@ -59,8 +68,8 @@ services:
   # 3. After `--`, restate the image's original entrypoint and command.
   #
   # voidgrid-secrets-bin:
-  #   image: ghcr.io/voidgrid/voidgrid-secrets:beta
-  #   entrypoint: ["cp", "/usr/local/bin/voidgrid-secrets", "/export/voidgrid-secrets"]
+  #   image: ghcr.io/voidgrid/voidgrid-secrets:beta-hardened
+  #   command: ["export", "/export"]
   #   volumes:
   #     - voidgrid-bin:/export
   #
@@ -91,7 +100,7 @@ services:
   #    group_add.
   #
   # voidgrid-agent:
-  #   image: ghcr.io/voidgrid/voidgrid-secrets:beta
+  #   image: ghcr.io/voidgrid/voidgrid-secrets:beta-hardened
   #   entrypoint: ["/usr/local/bin/voidgrid-secrets", "agent"]
   #   command:
   #     - --url=http://voidgrid-secrets:8780
@@ -103,7 +112,7 @@ services:
   #   volumes:
   #     - voidgrid-out:/out
   #   healthcheck:
-  #     test: ["CMD", "test", "-f", "/tmp/voidgrid-agent-ready"]
+  #     test: ["CMD", "/usr/local/bin/voidgrid-secrets", "healthcheck", "-agent"]
   #     interval: 5s
   #   restart: unless-stopped
   #

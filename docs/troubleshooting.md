@@ -110,7 +110,7 @@ docker compose logs voidgrid-secrets
   is lost; follow [Moving from rqlite](deployment.md#moving-from-rqlite).
 - **`DATABASE PROBLEM: ...`** near the top of the log - SQLite reported a
   problem with the file or its relationships. Look with `docker compose exec
-  voidgrid-secrets sqlite3 -readonly /data/voidgrid.db "PRAGMA integrity_check"`
+  voidgrid-secrets voidgrid-secrets check-db`
   ([deployment.md](deployment.md#looking-inside-the-database)); if it isn't
   `ok`, restore from a backup.
 - **The key was lost or replaced:** every stored secret is unrecoverable
@@ -123,6 +123,29 @@ docker compose logs voidgrid-secrets
 The healthcheck asks the app for `/api/v1/setup/status` every 30 seconds, so
 `unhealthy` means the app is running but not answering. Check the log; if it
 shows nothing, restart the container and report it.
+
+### I need a shell in the hardened image
+
+It has none. Start a temporary Alpine container beside the running one
+instead, which restarts nothing:
+
+```sh
+docker run --rm -it --user 1000:1000 --pid container:voidgrid-secrets --network container:voidgrid-secrets --volumes-from voidgrid-secrets alpine sh
+```
+
+Replace `voidgrid-secrets` with your container's name from `docker ps`. The
+shell sees the server's processes, network and volumes, **including the root
+key and the database**, so close it when you're done.
+
+Or swap the image for `-alpine` with the same version and back again
+afterwards ([deployment.md](deployment.md#which-image)). That restarts the
+container, so a problem that only shows in the running one may be gone.
+
+### `exec: "cp"` or `exec: "test"`: executable file not found
+
+Your compose file uses a tool the hardened image doesn't have. Change the
+line as in [deployment.md](deployment.md#from-v010-to-v1), or use the
+`-alpine` image.
 
 ### After upgrading from v0.1.0-beta.1 nothing answers on 8443
 

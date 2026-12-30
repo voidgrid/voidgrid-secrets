@@ -1,0 +1,51 @@
+name: weekly
+
+# New vulnerabilities are published while the code stays the same, so this
+# looks again every week. It blocks nothing; a failure makes GitHub send a
+# mail.
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays, UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  code:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Known vulnerabilities in the code
+        run: scripts/vuln.sh
+
+  image:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [hardened, alpine]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Known vulnerabilities in the newest published image
+        run: scripts/scan-image.sh "registry:ghcr.io/voidgrid/voidgrid-secrets:beta-${{ matrix.variant }}"
+
+  # How the repo is run, not whether the code is right. Results are on the
+  # Security tab.
+  scorecard:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: scorecard.sarif
+          results_format: sarif
+          publish_results: false
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: scorecard.sarif

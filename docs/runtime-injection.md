@@ -52,7 +52,7 @@ distroless and scratch images. Pick one:
 - **In your own Dockerfile:**
 
   ```dockerfile
-  COPY --from=ghcr.io/voidgrid/voidgrid-secrets:beta /usr/local/bin/voidgrid-secrets /usr/local/bin/voidgrid-secrets
+  COPY --from=ghcr.io/voidgrid/voidgrid-secrets:beta-hardened /usr/local/bin/voidgrid-secrets /usr/local/bin/voidgrid-secrets
   ```
 
 - **With a helper service**, a one-shot compose service that copies it into
@@ -65,8 +65,8 @@ distroless and scratch images. Pick one:
 
   ```yaml
   voidgrid-secrets-bin:
-    image: ghcr.io/voidgrid/voidgrid-secrets:beta
-    entrypoint: ["cp", "/usr/local/bin/voidgrid-secrets", "/export/voidgrid-secrets"]
+    image: ghcr.io/voidgrid/voidgrid-secrets:beta-hardened
+    command: ["export", "/export"]
     volumes:
       - voidgrid-bin:/export
   ```
@@ -348,7 +348,7 @@ A Postgres consumer (the official image runs as UID/GID 999):
 ```yaml
 services:
   voidgrid-agent:
-    image: ghcr.io/voidgrid/voidgrid-secrets:beta
+    image: ghcr.io/voidgrid/voidgrid-secrets:beta-hardened
     entrypoint: ["/usr/local/bin/voidgrid-secrets", "agent"]
     command:
       - --url=http://voidgrid-secrets:8780
@@ -360,7 +360,7 @@ services:
     volumes:
       - voidgrid-out:/out
     healthcheck:
-      test: ["CMD", "test", "-f", "/tmp/voidgrid-agent-ready"]
+      test: ["CMD", "/usr/local/bin/voidgrid-secrets", "healthcheck", "-agent"]
       interval: 5s
     restart: unless-stopped
 

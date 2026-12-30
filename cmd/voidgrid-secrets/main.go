@@ -23,6 +23,12 @@ func main() {
 		err = runBackup(os.Args[2:])
 	case len(os.Args) > 1 && os.Args[1] == "recover":
 		err = runRecover(os.Args[2:])
+	case len(os.Args) > 1 && os.Args[1] == "healthcheck":
+		err = runHealthcheck(os.Args[2:])
+	case len(os.Args) > 1 && os.Args[1] == "export":
+		err = runExport(os.Args[2:])
+	case len(os.Args) > 1 && os.Args[1] == "check-db":
+		err = runCheckDB(os.Args[2:])
 	case len(os.Args) > 1 && os.Args[1] == "version":
 		fmt.Println(version.Version)
 	default:

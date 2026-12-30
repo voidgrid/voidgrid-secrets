@@ -7,5 +7,5 @@ source "$ROOT/scripts/_run.sh"
 run_logged actionlint docker run --rm \
   -v "$ROOT":/repo -w /repo \
   rhysd/actionlint:latest \
-  -color .github/workflows/release.yml
+  -color
 exit $?

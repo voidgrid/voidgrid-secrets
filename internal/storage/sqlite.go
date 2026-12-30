@@ -70,6 +70,33 @@ func Open(path string) (*DB, error) {
 	return &DB{sql: d}, nil
 }
 
+// OpenReadOnly opens an existing database for looking only: it creates
+// nothing, changes nothing and works while the server has the file open.
+func OpenReadOnly(path string) (*DB, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("storage: no database to read: %w", err)
+	}
+	q := url.Values{}
+	q.Add("mode", "ro")
+	q.Add("_pragma", "busy_timeout(5000)")
+	q.Add("_pragma", "query_only(1)")
+	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String()
+
+	d, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("storage: open database: %w", err)
+	}
+	d.SetMaxOpenConns(1)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := d.PingContext(ctx); err != nil {
+		_ = d.Close()
+		return nil, fmt.Errorf("storage: open database %s: %w", path, err)
+	}
+	return &DB{sql: d}, nil
+}
+
 // Close releases the database. Call it before exit so the write-ahead log
 // is checkpointed into the main file.
 func (db *DB) Close() {

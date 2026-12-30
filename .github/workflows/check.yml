@@ -1,0 +1,68 @@
+name: check
+
+# Every push and pull request: tests, lint, known vulnerabilities, and both
+# images built, started and scanned. Nothing is published.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: vet
+        run: scripts/vet.sh
+      - name: test
+        run: scripts/test.sh
+
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: golangci-lint
+        run: scripts/lint.sh
+      - name: actionlint
+        run: scripts/actionlint.sh
+
+  vuln:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Known vulnerabilities in the code
+        run: scripts/vuln.sh
+
+  # The hardened base needs a Docker login, and GitHub gives no secrets to
+  # pull requests from forks or to Dependabot.
+  images:
+    if: github.event_name == 'push' && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Log in to Docker Hardened Images
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: dhi.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build
+        run: |
+          for v in hardened alpine; do
+            docker build --target "$v" -t "voidgrid-secrets:check-$v" -f deploy/docker/Dockerfile .
+          done
+      - name: Start both on the same data
+        run: scripts/smoke-images.sh voidgrid-secrets:check-hardened voidgrid-secrets:check-alpine voidgrid-secrets:check-hardened
+      - name: Scan hardened
+        run: scripts/scan-image.sh voidgrid-secrets:check-hardened
+      - name: Scan alpine
+        if: ${{ !cancelled() }}
+        run: scripts/scan-image.sh voidgrid-secrets:check-alpine
