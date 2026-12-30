@@ -88,6 +88,36 @@ shell or tools) or `-alpine` (both, for troubleshooting); see
   compose example, including consumer services that get their secrets via
   `voidgrid-secrets run` and via the agent.
 
+## Known vulnerabilities
+
+What we know is open in the newest release, and whether it affects the container. **Last checked 2026-12-30,
+for `v1.0.0-beta.1`.** New ones can turn up any day, so treat this as a snapshot.
+
+| Where | Known problem | Images | Does it affect the container? |
+| --- | --- | --- | --- |
+| SQLite 3.55.0, built into the program | [CVE-2026-152923](https://www.cve.org/CVERecord?id=CVE-2026-152923), [154739](https://www.cve.org/CVERecord?id=CVE-2026-154739), [154740](https://www.cve.org/CVERecord?id=CVE-2026-154740), [154741](https://www.cve.org/CVERecord?id=CVE-2026-154741), [154742](https://www.cve.org/CVERecord?id=CVE-2026-154742) | Both | **No.** All five are in SQLite's full-text search (FTS5), which isn't built into this program |
+| busybox 1.38.0 | [CVE-2026-157324](https://www.cve.org/CVERecord?id=CVE-2026-157324): its web server lets a request set a proxy for CGI scripts | `-alpine` | **No.** Nothing starts that web server |
+| busybox 1.38.0 | [CVE-2026-157325](https://www.cve.org/CVERecord?id=CVE-2026-157325): `wget` can pass a password in a URL on to another site | `-alpine` | **Not by itself.** The program never runs `wget`. It matters only if you run `wget` in the container with a password in the address |
+| OpenSSL 3.5.10 | [CVE-2026-120664](https://openssl-library.org/news/secadv/20261222.txt): checking a crafted certificate can use a lot of processor time | `-alpine` | **No.** The program uses Go's own TLS. OpenSSL is only there for Alpine's tools. The fixed release is due 2027-01-26 |
+
+`-hardened` contains neither busybox nor OpenSSL, which is why it's the suggested image. We know of no open
+vulnerability in the Go code or its other libraries.
+
+**`v0.1.0-beta.17` and older are worse off.** They have known holes in the library behind OIDC sign-in that can
+crash the server or tie up its processor, an older SQLite, and an Alpine version that no longer gets security
+fixes. They won't be fixed; move to v1.
+
+How we look, and what each check can't see:
+
+- **govulncheck** checks the Go code and its libraries, but not the SQLite inside the program.
+- **grype** checks everything installed in both images. It can't see that SQLite either, and can't tell whether
+  the program uses the part with the problem.
+- **CodeQL** looks for mistakes in this project's own code.
+- **`scripts/sqlite-current.sh`** covers the gap by checking every week that the built-in SQLite is the newest
+  release. Problems found since that release are looked up by hand.
+
+None of these is an independent review. Found something that isn't listed? See [SECURITY.md](SECURITY.md).
+
 ## API
 
 The API is spec-first (via `huma`): a running instance serves interactive
