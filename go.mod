@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc
 	github.com/danielgtaylor/huma/v2 v2.39.1
-	github.com/go-chi/chi/v5 v5.3.2
+	github.com/go-chi/chi/v5 v5.4.0
 	github.com/pquerna/otp v1.5.0
 	github.com/zitadel/oidc/v3 v3.51.11
 	golang.org/x/crypto v0.57.0
