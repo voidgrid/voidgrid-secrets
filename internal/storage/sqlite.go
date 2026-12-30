@@ -16,7 +16,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -273,10 +272,13 @@ func assign(dest, v any) error {
 		if !ok {
 			return fmt.Errorf("cannot store %T in int", v)
 		}
-		if strconv.IntSize == 32 && (n < math.MinInt32 || n > math.MaxInt32) {
+		// Atoi refuses a number too large for int, which is 32 bits wide
+		// on some systems.
+		small, err := strconv.Atoi(strconv.FormatInt(n, 10))
+		if err != nil {
 			return fmt.Errorf("%d does not fit in int", n)
 		}
-		*d = int(n)
+		*d = small
 	case *bool:
 		n, ok := asInt(v)
 		if !ok {
