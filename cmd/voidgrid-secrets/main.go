@@ -31,6 +31,12 @@ func main() {
 		err = runExport(os.Args[2:])
 	case len(os.Args) > 1 && os.Args[1] == "check-db":
 		err = runCheckDB(os.Args[2:])
+	case len(os.Args) > 1 && os.Args[1] == "check-audit":
+		err = runCheckAudit(os.Args[2:])
+	case len(os.Args) > 1 && os.Args[1] == "rotate-root-key":
+		err = runRotateRootKey(os.Args[2:])
+	case len(os.Args) > 1 && os.Args[1] == "recovery-file":
+		err = runRecoveryFile(os.Args[2:])
 	case len(os.Args) > 1 && os.Args[1] == "version":
 		err = runVersion(os.Args[2:])
 	default:

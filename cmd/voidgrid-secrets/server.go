@@ -34,23 +34,26 @@ import (
 // up every repository and handler, and serves the combined API + web UI
 // router until the process is killed.
 func runServer(cfg config.Config) error {
-	rootKey, err := crypto.LoadRootKey(cfg.RootKeyPath)
+	// Held until exit, so no second server and no root key change can work
+	// on the same database. The wait covers a predecessor shutting down.
+	release, err := storage.Lock(cfg.DBPath, 15*time.Second)
 	if err != nil {
-		return fmt.Errorf("load root key (run 'voidgrid-secrets keygen' first if this is a new deployment): %w", err)
-	}
-
-	if err := storage.CheckLegacy(cfg.DBPath); err != nil {
 		return err
 	}
-	db, err := storage.Open(cfg.DBPath)
+	defer release()
+	db, rootKey, _, err := openStore(context.Background(), cfg)
 	if err != nil {
-		return fmt.Errorf("open database: %w", err)
+		return err
 	}
 	defer db.Close()
 
 	if err := db.Migrate(context.Background()); err != nil {
 		return fmt.Errorf("run migrations: %w", err)
 	}
+	if err := db.Unlock(context.Background(), rootKey); err != nil {
+		return err
+	}
+	warnWithoutRecoveryFile(cfg, rootKey, log.Printf)
 	publishSelf(cfg.ExportDir)
 	if problems, err := db.CheckIntegrity(context.Background()); err != nil {
 		log.Printf("database check could not run: %v", err)
@@ -72,7 +75,7 @@ func runServer(cfg config.Config) error {
 
 	settingsRepo := storage.NewSettingsRepo(db)
 	fixLineEndings(context.Background(), secretRepo, auditRepo)
-	go pruneAuditLog(context.Background(), auditRepo, settingsRepo)
+	go tendAuditLog(context.Background(), auditRepo, settingsRepo)
 
 	oidcProvider := loadOIDCProvider(authConfigRepo)
 
@@ -269,10 +272,15 @@ func fixLineEndings(ctx context.Context, secrets *storage.SecretRepo, auditLog a
 	}
 }
 
-// pruneAuditLog deletes audit entries older than the retention chosen on
-// the settings page, now and then once a day.
-func pruneAuditLog(ctx context.Context, repo *storage.AuditRepo, settings *storage.SettingsRepo) {
+// tendAuditLog checks the audit log, then deletes entries older than the
+// retention chosen on the settings page, now and once a day.
+func tendAuditLog(ctx context.Context, repo *storage.AuditRepo, settings *storage.SettingsRepo) {
 	for {
+		if res, err := repo.Check(ctx); err != nil {
+			log.Printf("audit: check failed to run: %v", err)
+		} else if res.Problem != "" {
+			log.Printf("AUDIT LOG PROBLEM: %s", res.Problem)
+		}
 		s, err := settings.Get(ctx)
 		if err == nil {
 			err = repo.PruneOlderThan(ctx, s.AuditRetentionDays)

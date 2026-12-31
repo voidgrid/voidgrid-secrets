@@ -95,7 +95,7 @@ func (r *UserRepo) Get(ctx context.Context) (model.User, error) {
 // SetTOTPSecret encrypts secret with the root key and stores it,
 // completing TOTP enrollment. The replay guard is reset with it.
 func (r *UserRepo) SetTOTPSecret(ctx context.Context, secret string) error {
-	ciphertext, nonce, err := crypto.Encrypt(r.rootKey, []byte(secret))
+	ciphertext, nonce, err := crypto.EncryptWithAD(r.rootKey, []byte(secret), totpAD)
 	if err != nil {
 		return fmt.Errorf("storage: encrypt TOTP secret: %w", err)
 	}
@@ -183,7 +183,7 @@ func (r *UserRepo) AuthRecord(ctx context.Context) (model.UserAuthRecord, error)
 		if err != nil {
 			return model.UserAuthRecord{}, fmt.Errorf("storage: decode TOTP nonce: %w", err)
 		}
-		plaintext, err := crypto.Decrypt(r.rootKey, ciphertext, nonce)
+		plaintext, err := crypto.DecryptWithAD(r.rootKey, ciphertext, nonce, totpAD)
 		if err != nil {
 			return model.UserAuthRecord{}, fmt.Errorf("storage: decrypt TOTP secret: %w", err)
 		}

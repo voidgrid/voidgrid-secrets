@@ -46,7 +46,8 @@ shell or tools) or `-alpine` (both, for troubleshooting); see
 
    **Back up the `voidgrid-root-key` volume like any other secret
    material** - losing the key makes every stored secret permanently
-   unrecoverable.
+   unrecoverable. Once the server runs, also make a
+   [recovery file](docs/deployment.md#recovery-file).
 
 2. Start it:
 
@@ -65,7 +66,7 @@ shell or tools) or `-alpine` (both, for troubleshooting); see
 ## Documentation
 
 - [docs/deployment.md](docs/deployment.md) - running the image, the root
-  key, volumes, HTTPS or trusted networks, backup and restore, looking
+  key, its recovery file and how to change it, volumes, HTTPS or trusted networks, backup and restore, looking
   inside the database, moving from rqlite, upgrading, restarts,
   environment variables, using secrets from other containers.
 - [docs/first-steps.md](docs/first-steps.md) - add a secret, create a token,
@@ -182,8 +183,8 @@ how the repo is run.
 ### Migrations
 
 Schema changes are numbered SQL files in `migrations/` (`0003_name.sql`),
-applied in order at startup, each in one transaction together with its
-`schema_migrations` row. A failed migration rolls back and the server
+applied in order at startup, all pending ones in one transaction together with
+their `schema_migrations` rows, after saving a copy of the database. A failed migration rolls back and the server
 refuses to start.
 
 Statements are split on `;`, skipping comments and quoted text, so a
@@ -196,3 +197,6 @@ a failing test, never in production.
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+The recovery phrase words come from the [EFF large word list](https://www.eff.org/dice) by the Electronic
+Frontier Foundation, [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/), with the dice numbers removed.

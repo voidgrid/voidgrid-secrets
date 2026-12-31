@@ -78,7 +78,7 @@ func (r *ResetRepo) Start(ctx context.Context, resetHash string, expiresAt time.
 
 // SetPendingTOTP stores the TOTP secret being enrolled for a started reset.
 func (r *ResetRepo) SetPendingTOTP(ctx context.Context, resetHash, secret string) error {
-	ciphertext, nonce, err := crypto.Encrypt(r.rootKey, []byte(secret))
+	ciphertext, nonce, err := crypto.EncryptWithAD(r.rootKey, []byte(secret), resetTOTPAD(resetHash))
 	if err != nil {
 		return fmt.Errorf("storage: encrypt pending TOTP secret: %w", err)
 	}
@@ -120,7 +120,7 @@ func (r *ResetRepo) Get(ctx context.Context, resetHash string) (Reset, bool, err
 		if err != nil {
 			return Reset{}, false, fmt.Errorf("storage: decode pending TOTP nonce: %w", err)
 		}
-		plaintext, err := crypto.Decrypt(r.rootKey, ciphertext, nonce)
+		plaintext, err := crypto.DecryptWithAD(r.rootKey, ciphertext, nonce, resetTOTPAD(resetHash))
 		if err != nil {
 			return Reset{}, false, fmt.Errorf("storage: decrypt pending TOTP secret: %w", err)
 		}
@@ -139,7 +139,7 @@ func (r *ResetRepo) Get(ctx context.Context, resetHash string) (Reset, bool, err
 func (r *ResetRepo) Complete(ctx context.Context, resetHash string, userID int64, passwordHash, totpSecret string, codeHashes []string) (bool, error) {
 	var totpEnc, totpNonce string
 	if passwordHash != "" {
-		ciphertext, nonce, err := crypto.Encrypt(r.rootKey, []byte(totpSecret))
+		ciphertext, nonce, err := crypto.EncryptWithAD(r.rootKey, []byte(totpSecret), totpAD)
 		if err != nil {
 			return false, fmt.Errorf("storage: encrypt TOTP secret: %w", err)
 		}

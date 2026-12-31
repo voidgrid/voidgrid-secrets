@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/voidgrid/voidgrid-secrets/internal/config"
-	"github.com/voidgrid/voidgrid-secrets/internal/crypto"
 	"github.com/voidgrid/voidgrid-secrets/internal/storage"
 )
 
@@ -26,20 +25,13 @@ func runRecover(args []string) error {
 	if err != nil {
 		return err
 	}
-	rootKey, err := crypto.LoadRootKey(cfg.RootKeyPath)
+	ctx := context.Background()
+	db, rootKey, err := openUnlocked(ctx, cfg)
 	if err != nil {
-		return fmt.Errorf("recover: load root key: %w", err)
-	}
-	if err := storage.CheckLegacy(cfg.DBPath); err != nil {
 		return fmt.Errorf("recover: %w", err)
-	}
-	db, err := storage.Open(cfg.DBPath)
-	if err != nil {
-		return fmt.Errorf("recover: open database: %w", err)
 	}
 	defer db.Close()
 
-	ctx := context.Background()
 	complete, err := storage.NewAuthConfigRepo(db, rootKey).IsComplete(ctx)
 	if err != nil {
 		return fmt.Errorf("recover: %w", err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -40,6 +41,7 @@ type AuditRepo struct {
 	windowStart time.Time
 	inWindow    int
 	dropped     int64
+	lastCheck   *AuditCheck
 }
 
 // admit reports whether one more throttled entry fits in the current
@@ -110,22 +112,15 @@ func (r *AuditRepo) insert(ctx context.Context, e audit.Event) error {
 		return fmt.Errorf("storage: encode audit metadata: %w", err)
 	}
 
-	var resourceID interface{}
+	entry := chainEntry{
+		actorType: e.Actor.Type, actorID: e.Actor.ID, action: e.Action, resourceType: e.ResourceType,
+		metadata: string(metaJSON), createdAt: nowTimestamp(),
+	}
 	if e.ResourceID != 0 {
-		resourceID = e.ResourceID
+		entry.resourceID = &e.ResourceID
 	}
-	results, err := r.db.write(ctx, []Statement{
-		{
-			Query: `INSERT INTO audit_log (actor_type, actor_id, action, resource_type, resource_id, metadata, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			Arguments: []interface{}{e.Actor.Type, e.Actor.ID, e.Action, e.ResourceType, resourceID, string(metaJSON), nowTimestamp()},
-		},
-	})
-	if err != nil {
+	if err := r.db.inTx(ctx, func(tx querier) error { return r.db.appendEntry(ctx, tx, entry) }); err != nil {
 		return fmt.Errorf("storage: write audit log entry: %w", err)
-	}
-	if results[0].Err != nil {
-		return fmt.Errorf("storage: write audit log entry: %w", results[0].Err)
 	}
 	return nil
 }
@@ -224,13 +219,58 @@ func (r *AuditRepo) List(ctx context.Context, f AuditFilter) ([]AuditEntry, erro
 	return entries, nil
 }
 
-// Prune deletes entries recorded before cutoff and returns how many.
-func (r *AuditRepo) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
-	results, err := r.db.write(ctx, []Statement{{
-		Query: `DELETE FROM audit_log WHERE created_at < ?`, Arguments: []interface{}{formatTimestamp(cutoff)},
-	}})
-	if err := writeErr("prune audit log", results, err); err != nil {
-		return 0, err
+// firstKept returns the id of the oldest entry to keep when deleting those
+// from before cutoff: only entries at the start of the log are deleted, so
+// what stays is still one chain. Entries dated in the future (a clock that
+// was wrong once) don't hold everything after them back.
+func firstKept(ctx context.Context, q querier, cutoff time.Time) (int64, error) {
+	var id int64
+	if err := q.QueryRowContext(ctx,
+		`SELECT COALESCE((SELECT min(id) FROM audit_log WHERE created_at >= ? AND created_at <= ?),
+			(SELECT max(id) + 1 FROM audit_log), 0)`,
+		formatTimestamp(cutoff), formatTimestamp(time.Now().Add(24*time.Hour))).Scan(&id); err != nil {
+		return 0, fmt.Errorf("storage: find old audit entries: %w", err)
 	}
-	return results[0].RowsAffected, nil
+	return id, nil
+}
+
+// Prune deletes entries recorded before cutoff and returns how many. The
+// log is checked first, so a change to an entry about to go is noticed.
+func (r *AuditRepo) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
+	var deleted int64
+	err := r.db.inTx(ctx, func(tx querier) error {
+		keep, err := firstKept(ctx, tx, cutoff)
+		if err != nil {
+			return err
+		}
+		var state chainState
+		if r.db.auditKey != nil {
+			if _, err := r.db.checkAndKeep(ctx, tx); err != nil {
+				return err
+			}
+			if state, err = loadChain(ctx, tx, r.db.auditKey); err != nil {
+				return err
+			}
+			var mac sql.NullString
+			err = tx.QueryRowContext(ctx, `SELECT mac FROM audit_log WHERE id < ? AND id >= ? ORDER BY id DESC LIMIT 1`, keep, state.firstID).Scan(&mac)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				state.prunedMAC = mac.String
+			}
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM audit_log WHERE id < ?`, keep)
+		if err != nil {
+			return err
+		}
+		if deleted, err = res.RowsAffected(); err != nil || deleted == 0 || r.db.auditKey == nil {
+			return err
+		}
+		return state.save(ctx, tx, r.db.auditKey)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("storage: prune audit log: %w", err)
+	}
+	return deleted, nil
 }

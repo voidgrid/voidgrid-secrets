@@ -44,6 +44,9 @@ type auditPage struct {
 	// OlderURL links to the next (older) page with the same filters, or
 	// is empty on the last page.
 	OlderURL string
+	// Check is the newest result of checking the log for changes made
+	// outside the app; nil if it hasn't been checked yet.
+	Check *storage.AuditCheck
 }
 
 // List shows the newest audit entries matching the query's filters.
@@ -71,7 +74,14 @@ func (h *AuditHandler) List(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	page := auditPage{RetentionDays: settings.AuditRetentionDays, basePage: basePage{User: &user, Zone: zone}, Action: q.Get("action"), TokenID: tokenID, Tokens: tokens}
+	check := h.repo.LastCheck()
+	if check != nil && check.Problem != "" {
+		// It may have been accepted since, by the check-audit command.
+		if again, err := h.repo.Check(r.Context()); err == nil {
+			check = &again
+		}
+	}
+	page := auditPage{Check: check, RetentionDays: settings.AuditRetentionDays, basePage: basePage{User: &user, Zone: zone}, Action: q.Get("action"), TokenID: tokenID, Tokens: tokens}
 	for _, e := range entries {
 		page.Rows = append(page.Rows, auditRow{
 			AuditEntry: e,

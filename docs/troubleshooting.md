@@ -89,6 +89,17 @@ docker compose logs voidgrid-secrets
 - **`crypto: root key file must not be group- or other-accessible (expected mode
   0600)`** - fix the file's mode (`chmod 600`), and make sure UID 1000 can read
   it.
+- **`this root key is not the one the database is encrypted under`** - the key
+  file and the database don't belong together, for example after restoring only
+  one of them. Nothing was changed. Put the right key back, or restore the
+  database from the same backup. If the message says a new key is waiting in
+  `/data`, finish
+  [changing the root key](deployment.md#changing-the-root-key).
+- **`a voidgrid-secrets server is running on this database`** - another container
+  uses the same `/data`. Stop it first.
+- **`the database was upgraded by a newer version`** - use that version again, or
+  restore the copy from before the upgrade
+  ([deployment.md](deployment.md#upgrading)).
 - **`open database ...: attempt to write a readonly database ... must be
   writable by this user`** - UID 1000 can't write to `/data`. SQLite creates
   its `-wal` and `-shm` files beside the database, so the directory as well as
@@ -114,8 +125,9 @@ docker compose logs voidgrid-secrets
   ([deployment.md](deployment.md#looking-inside-the-database)); if it isn't
   `ok`, restore from a backup.
 - **The key was lost or replaced:** every stored secret is unrecoverable
-  without the key it was encrypted under. Restore the key volume from a
-  backup taken together with the database
+  without the key it was encrypted under. Get it back with your
+  [recovery file and phrase](deployment.md#recovery-file), or restore the key
+  volume from a backup taken together with the database
   ([deployment.md](deployment.md#backup-and-restore)).
 
 ### `unhealthy` in `docker ps`

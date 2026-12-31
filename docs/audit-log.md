@@ -22,7 +22,8 @@ asks you to confirm, then deletes the older entries at once.
 | Secrets | `secret_create`, `secret_update`, `secret_rename`, `secret_delete`, `reveal`, `access_denied` |
 | Machine tokens | `token_create`, `token_revoke`, `token_grant`, `token_ungrant`, `token_grants_set` (the token editor's save; lists the secret ids added, removed and changed) |
 | Groups | `group_create`, `group_rename`, `group_delete`, `group_members` |
-| Housekeeping | `audit_pruned` |
+| Root key | `root_key_changed`, `recovery_file_created` |
+| Housekeeping | `audit_pruned`, `audit_check_failed`, `audit_problem_accepted` |
 
 `reveal` covers every way a value leaves the server: the "show" button in
 the web UI (`via=web` - opening a secret's page alone isn't a reveal), the
@@ -62,6 +63,30 @@ token's page links to its audit trail. The API takes the same filters as
 query parameters - `action`, `token_id` - and pages with `before` (the
 `next_before` of the previous page).
 
+## Was the log changed?
+
+Every entry is chained to the one before it with a key kept in the database,
+encrypted by the root key. Changing, removing or adding an entry outside the
+app breaks the chain. The server checks it at startup and once a day; the
+audit page shows the result, and a problem is also in the server's log as
+`AUDIT LOG PROBLEM`. To check now:
+
+```sh
+docker compose exec voidgrid-secrets voidgrid-secrets check-audit
+```
+
+- Deleting old entries on schedule is normal and doesn't break it.
+- Entries from before the upgrade to v1 aren't covered, because nothing can
+  show whether they were changed. The page says how many there are.
+- A problem stays on the page until you accept it, even after the entry is
+  deleted for its age. If you know the cause, start over from here with
+  `check-audit -accept`. The entries stay, no longer covered, and accepting
+  is recorded.
+
+It can't catch someone who controls the running server or has the root key,
+since they can write a valid chain, and it can't tell that the whole database
+was replaced by an older copy.
+
 ## Limits
 
 - A value is never revealed unrecorded: if writing the `reveal` entry
@@ -69,4 +94,5 @@ query parameters - `action`, `token_id` - and pages with `before` (the
   happened by the time it's recorded, so a failure to record is logged to
   the server's stderr instead.
 - The log lives in the same database as everything else, so anyone who
-  can write to the database directly could alter it.
+  can write to the database directly can alter it. The check above notices,
+  but can't undo it.

@@ -58,7 +58,7 @@ func (r *AuthConfigRepo) CompletePasswordTOTP(ctx context.Context) error {
 // callback URL registered with the provider. Saving again (a corrected
 // config) replaces the pending one.
 func (r *AuthConfigRepo) SaveOIDC(ctx context.Context, issuer, clientID, clientSecret, redirectURI string) error {
-	ciphertext, nonce, err := crypto.Encrypt(r.rootKey, []byte(clientSecret))
+	ciphertext, nonce, err := crypto.EncryptWithAD(r.rootKey, []byte(clientSecret), oidcSecretAD)
 	if err != nil {
 		return fmt.Errorf("storage: encrypt OIDC client secret: %w", err)
 	}
@@ -127,7 +127,7 @@ func (r *AuthConfigRepo) Get(ctx context.Context) (model.AuthConfig, error) {
 		if err != nil {
 			return model.AuthConfig{}, fmt.Errorf("storage: decode OIDC client secret nonce: %w", err)
 		}
-		plaintext, err := crypto.Decrypt(r.rootKey, ciphertext, nonce)
+		plaintext, err := crypto.DecryptWithAD(r.rootKey, ciphertext, nonce, oidcSecretAD)
 		if err != nil {
 			return model.AuthConfig{}, fmt.Errorf("storage: decrypt OIDC client secret: %w", err)
 		}

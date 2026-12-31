@@ -2,65 +2,89 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"sort"
 	"strings"
 
 	"github.com/voidgrid/voidgrid-secrets/migrations"
 )
 
-// Migrate applies any migration files embedded in the migrations package
-// that have not yet been recorded in the schema_migrations table, in
-// filename order. Each file is applied, and recorded, in one transaction.
-func (db *DB) Migrate(ctx context.Context) error {
-	if _, err := db.sql.ExecContext(ctx,
-		`CREATE TABLE IF NOT EXISTS schema_migrations (
-			version TEXT PRIMARY KEY,
-			applied_at TEXT NOT NULL
-		)`,
-	); err != nil {
-		return fmt.Errorf("storage: ensure schema_migrations table: %w", err)
-	}
+// ErrNewerDatabase is returned for a database that a newer version of this
+// program has upgraded.
+var ErrNewerDatabase = errors.New("storage: the database was upgraded by a newer version of voidgrid-secrets - use that version, or restore a backup from before the upgrade")
 
-	applied, err := db.appliedMigrations(ctx)
-	if err != nil {
-		return err
-	}
-
+// PendingMigrations returns the embedded migration files the database
+// doesn't have yet, in order, and whether it has any at all. It returns
+// ErrNewerDatabase if the database has one this program doesn't know.
+func (db *DB) PendingMigrations(ctx context.Context) (pending []string, existing bool, err error) {
 	names, err := migrationFileNames()
 	if err != nil {
+		return nil, false, err
+	}
+	applied := map[string]bool{}
+	if ok, err := tableExists(ctx, db.sql, "schema_migrations"); err != nil {
+		return nil, false, err
+	} else if ok {
+		if applied, err = db.appliedMigrations(ctx); err != nil {
+			return nil, false, err
+		}
+	}
+	known := map[string]bool{}
+	for _, name := range names {
+		known[name] = true
+		if !applied[name] {
+			pending = append(pending, name)
+		}
+	}
+	for name := range applied {
+		if !known[name] {
+			return nil, true, fmt.Errorf("%w (it has %s)", ErrNewerDatabase, name)
+		}
+	}
+	return pending, len(applied) > 0, nil
+}
+
+// Migrate applies the pending migrations in one transaction, so a failure
+// leaves the database as it was. A copy of an existing database is written
+// beside it first; if that fails, nothing is changed.
+func (db *DB) Migrate(ctx context.Context) error {
+	pending, existing, err := db.PendingMigrations(ctx)
+	if err != nil || len(pending) == 0 {
 		return err
 	}
-
-	for _, name := range names {
-		if applied[name] {
-			continue
+	if existing {
+		path, err := db.SafetyCopy(ctx, "before-upgrade")
+		if err != nil {
+			return fmt.Errorf("copy the database before upgrading it: %w", err)
 		}
+		log.Printf("database: saved a copy before upgrading: %s", path)
+		if err := db.removeOldUpgradeCopies(); err != nil {
+			log.Printf("database: could not remove an old copy: %v", err)
+		}
+	}
 
+	stmts := []Statement{{Query: `CREATE TABLE IF NOT EXISTS schema_migrations (
+		version TEXT PRIMARY KEY,
+		applied_at TEXT NOT NULL
+	)`}}
+	for _, name := range pending {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			return fmt.Errorf("storage: read migration %s: %w", name, err)
 		}
-
-		var stmts []Statement
 		for _, q := range splitStatements(string(raw)) {
 			stmts = append(stmts, Statement{Query: q})
-		}
-		if len(stmts) == 0 {
-			continue
 		}
 		stmts = append(stmts, Statement{
 			Query:     "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
 			Arguments: []interface{}{name, nowTimestamp()},
 		})
-		results, err := db.write(ctx, stmts)
-		if err := writeErrAll("apply migration "+name, results, err); err != nil {
-			return err
-		}
 	}
-
-	return nil
+	results, err := db.write(ctx, stmts)
+	return writeErrAll("apply migrations "+strings.Join(pending, ", "), results, err)
 }
 
 func migrationFileNames() ([]string, error) {

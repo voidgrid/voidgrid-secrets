@@ -1,5 +1,12 @@
 {{define "content"}}
 <h1>audit log</h1>
+{{with .Check}}
+{{if .Problem}}
+<div class="flash-error"><strong>This log was changed outside the app:</strong> {{.Problem}}. Treat it as unreliable. If you know why, for example a restored or edited database, start the check over with <code>voidgrid-secrets check-audit -accept</code>.</div>
+{{else}}
+<p class="muted">checked {{$.When .At}}: no entry was changed or removed outside the app since {{$.When .StartedAt}}{{if .Before}}. {{.Before}} older entries are from before the check{{end}}</p>
+{{end}}
+{{end}}
 <form class="stack" method="get" action="/audit">
     <label>action
         <input type="text" name="action" value="{{.Action}}" placeholder="e.g. reveal, login_failed, token_grant">

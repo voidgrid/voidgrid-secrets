@@ -28,7 +28,10 @@ import (
 
 // DB is an open SQLite database.
 type DB struct {
-	sql *sql.DB
+	sql  *sql.DB
+	path string
+	// auditKey checks the audit log; Unlock sets it.
+	auditKey []byte
 }
 
 // Open opens the SQLite database at path, creating the file (mode 0600) and
@@ -42,6 +45,7 @@ func Open(path string) (*DB, error) {
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "synchronous(FULL)")
+	q.Add("_pragma", "secure_delete(1)") // overwrite what is deleted
 	q.Add("_txlock", "immediate")
 	dsn, err := fileDSN(path, q)
 	if err != nil {
@@ -70,7 +74,7 @@ func Open(path string) (*DB, error) {
 		_ = d.Close()
 		return nil, fmt.Errorf("storage: restrict database file mode: %w", err)
 	}
-	return &DB{sql: d}, nil
+	return &DB{sql: d, path: path}, nil
 }
 
 // fileDSN names the database file for the driver, which would read a
@@ -124,7 +128,7 @@ func OpenReadOnly(path string) (*DB, error) {
 		_ = d.Close()
 		return nil, fmt.Errorf("storage: open database %s: %w", path, err)
 	}
-	return &DB{sql: d}, nil
+	return &DB{sql: d, path: path}, nil
 }
 
 // Close releases the database. Call it before exit so the write-ahead log
