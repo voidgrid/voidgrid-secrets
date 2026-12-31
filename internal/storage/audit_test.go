@@ -84,11 +84,11 @@ func TestAuditPruneDeletesOnlyOldEntries(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	repo := storage.NewAuditRepo(db)
+	rawExec(t, db, `INSERT INTO audit_log (actor_type, actor_id, action, resource_type, created_at)
+		VALUES ('user', 1, 'login', 'user', '2020-01-01T00:00:00.000Z')`)
 	if err := repo.Log(ctx, audit.Event{Actor: audit.User(1), Action: audit.Login, ResourceType: "user"}); err != nil {
 		t.Fatal(err)
 	}
-	rawExec(t, db, `INSERT INTO audit_log (actor_type, actor_id, action, resource_type, created_at)
-		VALUES ('user', 1, 'login', 'user', '2020-01-01T00:00:00.000Z')`)
 
 	n, err := repo.Prune(ctx, time.Now().Add(-14*24*time.Hour))
 	if err != nil || n != 1 {

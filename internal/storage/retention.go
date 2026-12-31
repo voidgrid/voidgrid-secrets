@@ -16,17 +16,13 @@ func auditCutoff(days int) time.Time {
 
 // CountOlderThan returns how many entries keeping only days would delete.
 func (r *AuditRepo) CountOlderThan(ctx context.Context, days int) (int64, error) {
-	qr, err := r.db.queryOne(ctx, Statement{
-		Query: `SELECT COUNT(*) FROM audit_log WHERE created_at < ?`, Arguments: []interface{}{formatTimestamp(auditCutoff(days))},
-	})
+	keep, err := firstKept(ctx, r.db.sql, auditCutoff(days))
 	if err != nil {
-		return 0, fmt.Errorf("storage: count old audit entries: %w", err)
+		return 0, err
 	}
 	var n int64
-	if qr.Next() {
-		if err := qr.Scan(&n); err != nil {
-			return 0, fmt.Errorf("storage: scan audit count: %w", err)
-		}
+	if err := r.db.sql.QueryRowContext(ctx, `SELECT count(*) FROM audit_log WHERE id < ?`, keep).Scan(&n); err != nil {
+		return 0, fmt.Errorf("storage: count old audit entries: %w", err)
 	}
 	return n, nil
 }

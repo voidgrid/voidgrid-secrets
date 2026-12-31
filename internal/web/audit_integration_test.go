@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/voidgrid/voidgrid-secrets/internal/audit"
 	gosession "github.com/voidgrid/voidgrid-secrets/internal/auth/session"
 )
 
@@ -110,5 +111,60 @@ func TestWebNewTokenPointsAtItsAddScreen(t *testing.T) {
 	link := `href="/tokens/` + strconv.FormatInt(toks[0].ID, 10) + `/add"`
 	if body := get(t, e, rec.Header().Get("Location"), cookie).Body.String(); !strings.Contains(body, link) {
 		t.Fatalf("created page lacks the add-secrets link (%s): %s", link, body)
+	}
+}
+
+func TestAuditPageShowsTheCheck(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	completeSetupDirect(t, e)
+	c := ownerSession(t, e)
+	if strings.Contains(get(t, e, "/audit", c).Body.String(), "outside the app") {
+		t.Fatal("a result is shown before the first check")
+	}
+	if err := e.audit.Log(ctx, audit.Event{Actor: audit.User(1), Action: audit.Login, ResourceType: "user"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.audit.Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(t, e, "/audit", c).Body.String(); !strings.Contains(body, "no entry was changed or removed") {
+		t.Fatal("the good result isn't shown")
+	}
+	if _, err := e.db.SQL().Exec(`UPDATE audit_log SET action = 'logout'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.audit.Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(t, e, "/audit", c).Body.String(); !strings.Contains(body, "This log was changed outside the app") {
+		t.Fatal("the problem isn't shown")
+	}
+	if err := e.audit.AcceptProblem(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(t, e, "/audit", c).Body.String(); strings.Contains(body, "This log was changed outside the app") {
+		t.Fatal("an accepted problem is still shown")
+	}
+}
+
+func TestSecretsListMarksAnUnreadableSecret(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	completeSetupDirect(t, e)
+	c := ownerSession(t, e)
+	for _, name := range []string{"good", "bad"} {
+		if _, err := e.secrets.Create(ctx, name, []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if strings.Contains(get(t, e, "/secrets", c).Body.String(), "no readable value") {
+		t.Fatal("a good secret is marked")
+	}
+	if _, err := e.db.SQL().Exec(`UPDATE secrets SET wrapped_dek = '', dek_nonce = '', ciphertext = '', value_nonce = '' WHERE name = 'bad'`); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(get(t, e, "/secrets", c).Body.String(), "no readable value"); n != 1 {
+		t.Fatalf("%d secrets marked, want 1", n)
 	}
 }

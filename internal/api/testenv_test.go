@@ -51,6 +51,9 @@ func newEnv(t *testing.T, completeSetup bool) env {
 	}
 
 	rootKey := make([]byte, crypto.KeySize)
+	if err := db.Unlock(context.Background(), rootKey); err != nil {
+		t.Fatalf("Unlock: %v", err)
+	}
 	secretRepo := storage.NewSecretRepo(db, rootKey)
 	tokenRepo := storage.NewTokenRepo(db)
 	userRepo := storage.NewUserRepo(db, rootKey)

@@ -68,7 +68,14 @@ const (
 	GroupDelete  = "group_delete"
 	GroupMembers = "group_members"
 
+	RootKeyChanged      = "root_key_changed"
+	RecoveryFileCreated = "recovery_file_created"
+
 	AuditPruned = "audit_pruned"
+	// AuditCheckFailed says the log was found changed outside the app;
+	// AuditProblemAccepted, that the operator started the check over.
+	AuditCheckFailed     = "audit_check_failed"
+	AuditProblemAccepted = "audit_problem_accepted"
 	// AuditSuppressed says how many failed-attempt entries were dropped
 	// because unauthenticated requests were failing faster than the log
 	// records them (see storage.AuditRepo).

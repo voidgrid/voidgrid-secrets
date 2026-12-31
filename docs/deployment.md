@@ -51,7 +51,7 @@ docker run --rm --entrypoint /usr/local/bin/voidgrid-secrets -v voidgrid-root-ke
 
 **Back up the `voidgrid-root-key` volume like any other secret
 material.** Losing the key makes every stored secret permanently
-unrecoverable; there is no recovery path other than restoring it.
+unrecoverable, unless you made a [recovery file](#recovery-file).
 
 If you supply the key file yourself instead, it must be readable by UID
 1000 and must not be accessible to group or others (mode `0600`) - the
@@ -218,6 +218,65 @@ Open `/setup`, enter the token, and follow the wizard - see
 running process: a restart prints a new one, and once setup is complete
 none is generated.
 
+### Recovery file
+
+A recovery file is the root key locked by a phrase of 8 random words. With a
+backup of `/data`, the file and the phrase you can rebuild on any machine.
+While the server runs:
+
+```sh
+docker compose exec voidgrid-secrets voidgrid-secrets recovery-file create
+```
+
+It writes `/data/voidgrid-recovery.json`, so a backup of `/data` includes it, and
+shows the phrase **once**. The phrase isn't stored anywhere. Keep it in a password
+manager or on paper, away from this machine and from the backups: file and
+phrase together open every secret in a backup. Then check what you wrote down:
+
+```sh
+docker compose exec -it voidgrid-secrets voidgrid-secrets recovery-file test
+```
+
+Lost the phrase? `recovery-file create -replace` makes a new file and phrase. An older
+copy of the file still opens with its old phrase.
+
+**On a new machine:** restore `/data`, leave the root key volume empty, then:
+
+```sh
+docker compose run --rm -it voidgrid-secrets recovery-file restore
+```
+
+It asks for the phrase, checks that the key belongs to the database, and writes
+the key file. It never replaces an existing one. These are commands only, not a
+web page, so that someone using your signed-in browser can't export the key.
+
+### Changing the root key
+
+Do this if the key may have leaked. Stop the server first; the command refuses
+to run beside it:
+
+```sh
+docker compose stop voidgrid-secrets; docker compose run --rm voidgrid-secrets rotate-root-key
+```
+
+It saves a copy of the database, makes a new key, locks everything again under it in
+one step, and keeps the old key beside the new one as `voidgrid-root-key.old-...`.
+If it is interrupted, just start the server: the database says which key it needs.
+Then follow the steps it prints. The main ones:
+
+- **Make a new recovery file and phrase** once the server runs. The command doesn't
+  show a phrase itself, because Docker can keep the output of `docker compose run` in
+  its logs.
+- **Old backups still need the old key** or the old recovery file, which is renamed to
+  `voidgrid-recovery-old-....json`.
+- **If the key leaked, replace the secrets too.** Whoever has the old key can still
+  read old copies of the database.
+
+If the key is mounted as a single file (the Compose secret above), it can't be
+replaced from inside the container. The command then leaves the new key in
+`/data/voidgrid-root-key.new` and says how to put it in place. Do that before
+starting the server, and delete that copy afterwards.
+
 ## Locked out
 
 If you've lost your password or authenticator, use a recovery code at
@@ -343,8 +402,14 @@ docker compose pull voidgrid-secrets; docker compose up -d voidgrid-secrets
 ```
 
 Database migrations run automatically at start, so there is nothing else
-to do. They only go forward: to go back to an older version, restore the
-backup you took first. Check the release notes for changes that need your
+to do. If there are any, the server first saves a copy as
+`/data/voidgrid.db.before-upgrade-...`, and doesn't upgrade if that fails. The newest
+two copies stay. They hold all your secrets, encrypted like the database itself.
+
+Migrations only go forward: to go back to an older version, stop the server,
+restore that copy or your backup as `voidgrid.db` (see
+[Backup and restore](#backup-and-restore)), and start the old version. From v1 on, a
+version that is too old for the database refuses to start. Check the release notes for changes that need your
 attention, such as a changed port or setting.
 
 ### From v0.1.0 to v1
@@ -363,6 +428,14 @@ attention, such as a changed port or setting.
 
   Remove the old `entrypoint` line of the helper service, or `command` is
   passed to `cp`. Containers that mount the server's `data/bin` need no change.
+
+- **The first start changes how the TOTP and OIDC secrets are encrypted**, so
+  `v0.1.0` can't read the upgraded database. Going back means restoring the copy
+  the server saved.
+- **Make a [recovery file](#recovery-file)** once it runs. The log reminds you until
+  there is one.
+- **A secret marked "no readable value"** on the secrets page lost its value when
+  `v0.1.0` was interrupted while creating it. Set it again or delete it.
 
 ### From v0.1.0-beta.1
 

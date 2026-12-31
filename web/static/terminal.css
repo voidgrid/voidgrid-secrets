@@ -167,6 +167,10 @@ label.check {
     margin: 1rem 0;
 }
 
+.problem {
+    color: var(--error);
+}
+
 .flash-error {
     border: 1px solid var(--error);
     background: var(--error-bg);

@@ -34,6 +34,8 @@ func NewSecretsHandler(secrets *storage.SecretRepo, tokens *storage.TokenRepo, g
 type secretsListPage struct {
 	basePage
 	Secrets []model.Secret
+	// Unreadable holds the ids of secrets whose value can't be decrypted.
+	Unreadable map[int64]bool
 }
 
 // List shows every secret.
@@ -44,12 +46,17 @@ func (h *SecretsHandler) List(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	unreadable, err := h.secrets.Unreadable(r.Context())
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	_, zone, err := loadSettings(r.Context(), h.settings)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	render(w, http.StatusOK, "secrets_list", secretsListPage{basePage: basePage{User: &user, Zone: zone}, Secrets: secrets})
+	render(w, http.StatusOK, "secrets_list", secretsListPage{Unreadable: unreadable, basePage: basePage{User: &user, Zone: zone}, Secrets: secrets})
 }
 
 type secretNewPage struct {

@@ -33,10 +33,26 @@ func GenerateRootKeyFile(path string) error {
 		return fmt.Errorf("crypto: stat %s: %w", path, err)
 	}
 
+	key, err := GenerateRootKey()
+	if err != nil {
+		return err
+	}
+	return WriteRootKeyFile(path, key)
+}
+
+// GenerateRootKey returns a new random root key.
+func GenerateRootKey() ([]byte, error) {
 	key := make([]byte, KeySize)
 	if _, err := rand.Read(key); err != nil {
-		return fmt.Errorf("crypto: generate root key: %w", err)
+		return nil, fmt.Errorf("crypto: generate root key: %w", err)
 	}
+	return key, nil
+}
+
+// WriteRootKeyFile writes key to path, replacing any file there, and
+// returns once it is safely on disk. A crash leaves either the old file or
+// the new one, never part of one.
+func WriteRootKeyFile(path string, key []byte) error {
 	encoded := base64.StdEncoding.EncodeToString(key)
 
 	dir := filepath.Dir(path)
@@ -55,12 +71,29 @@ func GenerateRootKeyFile(path string) error {
 		_ = tmp.Close()
 		return fmt.Errorf("crypto: write temp key file: %w", err)
 	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("crypto: sync temp key file: %w", err)
+	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("crypto: close temp key file: %w", err)
 	}
 
 	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("crypto: rename key file into place: %w", err)
+	}
+	return SyncDir(dir)
+}
+
+// SyncDir makes renames and new files in dir survive a power loss.
+func SyncDir(dir string) error {
+	d, err := os.Open(dir) //nolint:gosec // an operator-configured directory
+	if err != nil {
+		return fmt.Errorf("crypto: sync %s: %w", dir, err)
+	}
+	defer func() { _ = d.Close() }()
+	if err := d.Sync(); err != nil {
+		return fmt.Errorf("crypto: sync %s: %w", dir, err)
 	}
 	return nil
 }

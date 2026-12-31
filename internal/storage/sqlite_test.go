@@ -38,7 +38,7 @@ func TestOpenCreatesAPrivateFileAndEnforcesForeignKeys(t *testing.T) {
 	}
 }
 
-func TestMigrateIsAtomicPerFile(t *testing.T) {
+func TestMigrateAppliesEveryMigration(t *testing.T) {
 	db := newTestDB(t)
 	var n int
 	if err := db.SQL().QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil || n < 2 {

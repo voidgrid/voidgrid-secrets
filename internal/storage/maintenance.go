@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"time"
 )
 
 // CheckLegacy refuses to start against a data directory that holds the
@@ -79,17 +81,71 @@ func (db *DB) Counts(ctx context.Context) ([]Count, error) {
 	return counts, nil
 }
 
+// upgradeCopiesKept is how many of the copies made before upgrades stay.
+const upgradeCopiesKept = 2
+
+// SafetyCopy writes a copy of the database beside it, named after why it
+// was made and when, checks that the copy is healthy, and returns its path.
+func (db *DB) SafetyCopy(ctx context.Context, why string) (string, error) {
+	path := fmt.Sprintf("%s.%s-%s", db.path, why, time.Now().UTC().Format("20060102T150405.000Z"))
+	if err := db.BackupTo(ctx, path); err != nil {
+		return "", err
+	}
+	problems, err := checkCopy(ctx, path)
+	if err == nil && len(problems) > 0 {
+		err = fmt.Errorf("storage: the copy %s is damaged: %s", path, problems[0])
+	}
+	if err != nil {
+		_ = os.Remove(path)
+		return "", err
+	}
+	return path, nil
+}
+
+func checkCopy(ctx context.Context, path string) ([]string, error) {
+	db, err := OpenReadOnly(path)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	return db.CheckIntegrity(ctx)
+}
+
+// removeOldUpgradeCopies keeps the newest upgradeCopiesKept.
+func (db *DB) removeOldUpgradeCopies() error {
+	copies, err := filepath.Glob(db.path + ".before-upgrade-*Z")
+	if err != nil {
+		return err
+	}
+	sort.Strings(copies)
+	for len(copies) > upgradeCopiesKept {
+		if err := os.Remove(copies[0]); err != nil {
+			return err
+		}
+		copies = copies[1:]
+	}
+	return nil
+}
+
 // BackupTo writes a consistent, standalone copy of the database to path
 // (which must not exist) with mode 0600, while the server keeps running.
 func (db *DB) BackupTo(ctx context.Context, path string) error {
-	if _, err := os.Stat(path); err == nil {
-		return fmt.Errorf("storage: backup target %s already exists", path)
-	}
-	if _, err := db.sql.ExecContext(ctx, "VACUUM INTO ?", path); err != nil {
+	// Created empty first, so the copy is never readable by anyone else.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600) //nolint:gosec // operator-supplied path
+	if err != nil {
+		if os.IsExist(err) {
+			return fmt.Errorf("storage: backup target %s already exists", path)
+		}
 		return fmt.Errorf("storage: backup: %w", err)
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		return fmt.Errorf("storage: restrict backup file mode: %w", err)
+	defer func() { _ = f.Close() }()
+	if _, err := db.sql.ExecContext(ctx, "VACUUM INTO ?", path); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("storage: backup: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("storage: backup: %w", err)
 	}
 	return nil
 }
