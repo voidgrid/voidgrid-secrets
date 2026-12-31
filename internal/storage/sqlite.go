@@ -15,12 +15,15 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	_ "github.com/ncruces/go-sqlite3/driver" // SQLite without cgo: keeps the binary static
@@ -34,12 +37,19 @@ type DB struct {
 	auditKey []byte
 }
 
+// privateFiles keeps every file this process creates from now on readable
+// by its own user only. The SQLite library creates the -wal and -shm files
+// readable by everyone, and has no setting for it. This is for the whole
+// process: a file others must read needs its mode set after creating it.
+func privateFiles() { syscall.Umask(0o077) }
+
 // Open opens the SQLite database at path, creating the file (mode 0600) and
 // its directory if they don't exist. Foreign keys are enforced.
 func Open(path string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return nil, fmt.Errorf("storage: create database directory: %w", err)
 	}
+	privateFiles()
 	q := url.Values{}
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", "busy_timeout(5000)")
@@ -70,9 +80,11 @@ func Open(path string) (*DB, error) {
 		}
 		return nil, fmt.Errorf("storage: open database %s: %w%s", path, err, hint)
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		_ = d.Close()
-		return nil, fmt.Errorf("storage: restrict database file mode: %w", err)
+	for _, file := range []string{path, path + "-wal", path + "-shm"} {
+		if err := os.Chmod(file, 0o600); err != nil && (file == path || !errors.Is(err, fs.ErrNotExist)) {
+			_ = d.Close()
+			return nil, fmt.Errorf("storage: restrict database file mode: %w", err)
+		}
 	}
 	return &DB{sql: d, path: path}, nil
 }
@@ -107,6 +119,7 @@ func OpenReadOnly(path string) (*DB, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("storage: no database to read: %w", err)
 	}
+	privateFiles()
 	q := url.Values{}
 	q.Add("mode", "ro")
 	q.Add("_pragma", "busy_timeout(5000)")

@@ -3,6 +3,7 @@ package selfexport_test
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ func writeSrc(t *testing.T, content string) string {
 }
 
 func TestPublishCopiesAnExecutableAnyUserCanRun(t *testing.T) {
+	defer syscall.Umask(syscall.Umask(0o077)) // as in the server
 	src := writeSrc(t, "v1 contents")
 	dir := filepath.Join(t.TempDir(), "nested", "bin")
 

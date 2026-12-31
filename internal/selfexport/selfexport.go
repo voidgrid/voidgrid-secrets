@@ -37,8 +37,14 @@ func Publish(src, dir string) (Result, error) {
 	dst := filepath.Join(dir, FileName)
 	res := Result{Path: dst}
 
-	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // consumers running as other users must be able to enter the directory; it holds only a public executable
-		return res, fmt.Errorf("create %s: %w", dir, err)
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		err := os.MkdirAll(dir, 0o755) //nolint:gosec // consumers running as other users must be able to enter the directory; it holds only a public executable
+		if err == nil {
+			err = os.Chmod(dir, 0o755) //nolint:gosec // see above; the server's umask would close it to them
+		}
+		if err != nil {
+			return res, fmt.Errorf("create %s: %w", dir, err)
+		}
 	}
 
 	same, err := sameContent(src, dst)
