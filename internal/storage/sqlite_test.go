@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/voidgrid/voidgrid-secrets/internal/storage"
@@ -208,4 +209,44 @@ func TestOpenExplainsAnUnwritableDirectory(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "must be writable by this user") {
 		t.Fatalf("Open in a read-only directory = %v, want a hint about writability", err)
 	}
+}
+
+// The SQLite library creates its working files readable by everyone.
+func TestDatabaseFilesArePrivate(t *testing.T) {
+	defer syscall.Umask(syscall.Umask(0o022))
+	path := filepath.Join(t.TempDir(), "voidgrid.db")
+	check := func(when string) {
+		t.Helper()
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			st, err := os.Stat(path + suffix)
+			if err != nil {
+				t.Fatalf("%s: %v", when, err)
+			}
+			if st.Mode().Perm() != 0o600 {
+				t.Errorf("%s: mode of voidgrid.db%s = %v, want 0600", when, suffix, st.Mode().Perm())
+			}
+		}
+	}
+	db, err := storage.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	check("new database")
+
+	// Files left open to everyone by v1.0.0-beta.1 and beta.2.
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.Chmod(path+suffix, 0o644); err != nil { //nolint:gosec // the fault being tested
+			t.Fatal(err)
+		}
+	}
+	again, err := storage.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	check("opened again")
 }
