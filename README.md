@@ -91,12 +91,15 @@ shell or tools) or `-alpine` (both, for troubleshooting); see
 
 ## Known vulnerabilities
 
-What we know is open in the newest release, and whether it affects the container. **Last checked 2026-12-30,
-for `v1.0.0-beta.1`.** New ones can turn up any day, so treat this as a snapshot.
+What we know is open in the newest release, and whether it affects the container. **Last checked 2026-12-31,
+for `v1.0.0-beta.2`.** New ones can turn up any day, so treat this as a snapshot.
 
 | Where | Known problem | Images | Does it affect the container? |
 | --- | --- | --- | --- |
-| SQLite 3.55.0, built into the program | [CVE-2026-152923](https://www.cve.org/CVERecord?id=CVE-2026-152923), [154739](https://www.cve.org/CVERecord?id=CVE-2026-154739), [154740](https://www.cve.org/CVERecord?id=CVE-2026-154740), [154741](https://www.cve.org/CVERecord?id=CVE-2026-154741), [154742](https://www.cve.org/CVERecord?id=CVE-2026-154742) | Both | **No.** All five are in SQLite's full-text search (FTS5), which isn't built into this program |
+| SQLite 3.55.0, built into the program | [CVE-2026-152923](https://www.cve.org/CVERecord?id=CVE-2026-152923), [154739](https://www.cve.org/CVERecord?id=CVE-2026-154739), [154740](https://www.cve.org/CVERecord?id=CVE-2026-154740), [154741](https://www.cve.org/CVERecord?id=CVE-2026-154741), [154742](https://www.cve.org/CVERecord?id=CVE-2026-154742), [161338](https://www.cve.org/CVERecord?id=CVE-2026-161338), [161339](https://www.cve.org/CVERecord?id=CVE-2026-161339), [162305](https://www.cve.org/CVERecord?id=CVE-2026-162305), [162306](https://www.cve.org/CVERecord?id=CVE-2026-162306), [162307](https://www.cve.org/CVERecord?id=CVE-2026-162307) | Both | **No.** All ten are in SQLite's full-text search (FTS3 to FTS5) or R-Tree, which aren't built into this program |
+| SQLite 3.55.0, built into the program | [CVE-2026-162672](https://www.cve.org/CVERecord?id=CVE-2026-162672): SQL can get around the protection of full-text search and R-Tree's internal tables | Both | **No.** Neither feature is built in |
+| SQLite 3.55.0, built into the program | [CVE-2026-162312](https://www.cve.org/CVERecord?id=CVE-2026-162312): SQL using the JSON table functions can read the program's memory | Both | **No.** The program doesn't use them, and never runs SQL from outside |
+| SQLite 3.55.0, built into the program | [CVE-2026-162442](https://www.cve.org/CVERecord?id=CVE-2026-162442): a crafted database or SQL with nested generated columns can crash the program | Both | **Not in practice.** The program has no such columns and never runs SQL from outside. Someone who can replace the database file could crash it, but they can already break it by damaging that file |
 | busybox 1.38.0 | [CVE-2026-157324](https://www.cve.org/CVERecord?id=CVE-2026-157324): its web server lets a request set a proxy for CGI scripts | `-alpine` | **No.** Nothing starts that web server |
 | busybox 1.38.0 | [CVE-2026-157325](https://www.cve.org/CVERecord?id=CVE-2026-157325): `wget` can pass a password in a URL on to another site | `-alpine` | **Not by itself.** The program never runs `wget`. It matters only if you run `wget` in the container with a password in the address |
 | OpenSSL 3.5.10 | [CVE-2026-120664](https://openssl-library.org/news/secadv/20261222.txt): checking a crafted certificate can use a lot of processor time | `-alpine` | **No.** The program uses Go's own TLS. OpenSSL is only there for Alpine's tools. The fixed release is due 2027-01-26 |
