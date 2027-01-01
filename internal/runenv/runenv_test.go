@@ -34,7 +34,8 @@ func TestFetchRetriesUntilServerIsReady(t *testing.T) {
 	defer srv.Close()
 
 	secrets, err := runenv.Fetch(context.Background(), runenv.FetchOptions{
-		URL: srv.URL, Token: testToken, Timeout: 5 * time.Second, RetryDelay: 10 * time.Millisecond,
+		Client: srv.Client(),
+		URL:    srv.URL, Token: testToken, Timeout: 5 * time.Second, RetryDelay: 10 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
@@ -54,7 +55,8 @@ func TestFetchFailsImmediatelyOnRejectedToken(t *testing.T) {
 	defer srv.Close()
 
 	_, err := runenv.Fetch(context.Background(), runenv.FetchOptions{
-		URL: srv.URL, Token: testToken, Timeout: 5 * time.Second, RetryDelay: 10 * time.Millisecond,
+		Client: srv.Client(),
+		URL:    srv.URL, Token: testToken, Timeout: 5 * time.Second, RetryDelay: 10 * time.Millisecond,
 	})
 	if err == nil {
 		t.Fatal("expected an error for a rejected token")
@@ -78,7 +80,8 @@ func TestFetchGivesUpAfterTimeout(t *testing.T) {
 
 	start := time.Now()
 	_, err := runenv.Fetch(context.Background(), runenv.FetchOptions{
-		URL: srv.URL, Token: testToken, Timeout: 100 * time.Millisecond, RetryDelay: 20 * time.Millisecond,
+		Client: srv.Client(),
+		URL:    srv.URL, Token: testToken, Timeout: 100 * time.Millisecond, RetryDelay: 20 * time.Millisecond,
 	})
 	if err == nil {
 		t.Fatal("expected an error after the timeout")
@@ -181,7 +184,7 @@ func TestFetchFailsWhenTokenHasNoGrants(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := runenv.Fetch(context.Background(), runenv.FetchOptions{URL: srv.URL, Token: testToken, Timeout: time.Second})
+	_, err := runenv.Fetch(context.Background(), runenv.FetchOptions{Client: srv.Client(), URL: srv.URL, Token: testToken, Timeout: time.Second})
 	if !errors.Is(err, runenv.ErrNoSecrets) {
 		t.Fatalf("Fetch = %v, want ErrNoSecrets", err)
 	}

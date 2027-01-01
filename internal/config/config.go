@@ -8,13 +8,15 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 
-	"github.com/voidgrid/voidgrid-secrets/internal/httpsec"
+	"github.com/voidgrid/voidgrid-secrets/internal/netallow"
 )
 
 // Config holds runtime configuration for the voidgrid-secrets service.
 type Config struct {
-	// ListenAddr is the address the HTTP API/web server binds to.
+	// ListenAddr is the address the API and web server binds to. It speaks
+	// HTTPS.
 	ListenAddr string
 
 	// DBPath is the SQLite database file.
@@ -29,23 +31,37 @@ type Config struct {
 	// Empty disables it. Default: a "bin" directory beside the database.
 	ExportDir string
 
-	// HTTPAllowedNets lists networks (home LAN, Tailscale) whose sign-ins
-	// over plain HTTP are allowed. Empty means Secure cookies everywhere.
-	HTTPAllowedNets []netip.Prefix
+	// AllowHTTP makes the port accept plain HTTP from machine tokens beside
+	// HTTPS, while containers are being moved to HTTPS.
+	AllowHTTP bool
+
+	// AllowedNets are the networks that may use the server at all. None
+	// means everyone may.
+	AllowedNets []netip.Prefix
+
+	// TrustedProxies are the reverse proxies believed about who the visitor
+	// is, when checking AllowedNets.
+	TrustedProxies []netip.Prefix
 }
 
 // Load builds a Config from environment variables, applying defaults for
 // anything unset.
 func Load() (Config, error) {
-	nets, err := httpsec.ParseNets(os.Getenv("VOIDGRID_HTTP_ALLOWED_NETS"))
+	allowHTTP, err := AllowHTTP()
 	if err != nil {
-		return Config{}, fmt.Errorf("VOIDGRID_HTTP_ALLOWED_NETS: %w", err)
+		return Config{}, err
 	}
 	cfg := Config{
-		ListenAddr:      getEnv("VOIDGRID_LISTEN_ADDR", ":8780"),
-		DBPath:          getEnv("VOIDGRID_DB_PATH", "/data/voidgrid.db"),
-		RootKeyPath:     getEnv("VOIDGRID_ROOT_KEY_PATH", "/run/secrets/voidgrid-root-key"),
-		HTTPAllowedNets: nets,
+		ListenAddr:  getEnv("VOIDGRID_LISTEN_ADDR", ":8780"),
+		DBPath:      getEnv("VOIDGRID_DB_PATH", "/data/voidgrid.db"),
+		RootKeyPath: getEnv("VOIDGRID_ROOT_KEY_PATH", "/run/secrets/voidgrid-root-key"),
+		AllowHTTP:   allowHTTP,
+	}
+	if cfg.AllowedNets, err = networks("VOIDGRID_ALLOWED_NETS"); err != nil {
+		return Config{}, err
+	}
+	if cfg.TrustedProxies, err = networks("VOIDGRID_TRUSTED_PROXIES"); err != nil {
+		return Config{}, err
 	}
 	// An explicitly empty VOIDGRID_EXPORT_DIR switches the export off, so
 	// this reads the variable directly instead of treating "" as unset.
@@ -55,6 +71,28 @@ func Load() (Config, error) {
 		cfg.ExportDir = filepath.Join(filepath.Dir(cfg.DBPath), "bin")
 	}
 	return cfg, nil
+}
+
+func networks(key string) ([]netip.Prefix, error) {
+	nets, err := netallow.Parse(os.Getenv(key))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", key, err)
+	}
+	return nets, nil
+}
+
+// AllowHTTP reads VOIDGRID_ALLOW_HTTP, which the server and, separately,
+// each `run` or `agent` needs for plain HTTP.
+func AllowHTTP() (bool, error) {
+	v := os.Getenv("VOIDGRID_ALLOW_HTTP")
+	if v == "" {
+		return false, nil
+	}
+	allow, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("VOIDGRID_ALLOW_HTTP is %q: want true or false", v)
+	}
+	return allow, nil
 }
 
 func getEnv(key, fallback string) string {

@@ -61,16 +61,16 @@ access.
 
 ## 4. Use it from a container
 
-Check the token works from the host:
+Check the token works from the host, through your reverse proxy:
 
 ```sh
-curl -s -H "Authorization: Bearer $(cat ./myapp-voidgrid-token)" http://localhost:8780/api/v1/env
+curl -s -H "Authorization: Bearer $(cat ./myapp-voidgrid-token)" https://secrets.example.com/api/v1/env
 ```
 
 Then give the container its secrets at startup with
 `voidgrid-secrets run`, which puts them into the container's environment
 without writing them to disk or to `docker inspect`. Setting this up takes
-three small compose edits - copy the binary in, point the entrypoint at it,
+three small compose edits - mount the binary, point the entrypoint at it,
 mount the token - all shown step by step in
 [runtime-injection.md](runtime-injection.md), along with file mode for
 images that read `*_FILE` variables and a sidecar agent mode.

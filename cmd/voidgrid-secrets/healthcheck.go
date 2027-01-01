@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/voidgrid/voidgrid-secrets/internal/agent"
+	"github.com/voidgrid/voidgrid-secrets/internal/apiclient"
 	"github.com/voidgrid/voidgrid-secrets/internal/config"
 )
 
@@ -38,7 +39,7 @@ func runHealthcheck(args []string) error {
 	if err != nil {
 		return err
 	}
-	return checkServer(cfg.ListenAddr)
+	return checkServer(cfg)
 }
 
 func checkAgent(readyFile string) error {
@@ -57,24 +58,26 @@ func checkAgent(readyFile string) error {
 
 // checkServer asks for the status route, which needs no sign-in and only
 // answers once the database is open and migrated.
-func checkServer(listenAddr string) error {
-	host, port, err := net.SplitHostPort(listenAddr)
+func checkServer(cfg config.Config) error {
+	host, port, err := net.SplitHostPort(cfg.ListenAddr)
 	if err != nil {
-		return fmt.Errorf("healthcheck: listen address %q: %w", listenAddr, err)
+		return fmt.Errorf("healthcheck: listen address %q: %w", cfg.ListenAddr, err)
 	}
 	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
 		host = "localhost"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), healthcheckTimeout)
 	defer cancel()
-	url := "http://" + net.JoinHostPort(host, port) + "/api/v1/setup/status"
+	certPEM, err := readCertificate(ctx, cfg.DBPath)
+	if err != nil {
+		return fmt.Errorf("healthcheck: %w", err)
+	}
+	url := "https://" + net.JoinHostPort(host, port) + "/api/v1/setup/status"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return fmt.Errorf("healthcheck: %w", err)
 	}
-	// No proxy: this only ever talks to the server in the same container.
-	client := &http.Client{Transport: &http.Transport{}}
-	resp, err := client.Do(req)
+	resp, err := apiclient.New(apiclient.Options{CAPEM: certPEM, NoProxy: true}).Do(req)
 	if err != nil {
 		return fmt.Errorf("healthcheck: %w", err)
 	}

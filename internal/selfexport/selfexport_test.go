@@ -140,3 +140,26 @@ func TestPublishFixesAWrongModeAndReportsUnwritableDirs(t *testing.T) {
 		t.Fatal("a missing source executable must be an error")
 	}
 }
+
+func TestPublishFile(t *testing.T) {
+	defer syscall.Umask(syscall.Umask(0o077)) // as in the server
+	dir := filepath.Join(t.TempDir(), "bin")
+	for _, step := range []struct {
+		content string
+		updated bool
+	}{{"one", true}, {"one", false}, {"two", true}} {
+		res, err := selfexport.PublishFile(dir, "ca.crt", []byte(step.content))
+		if err != nil || res.Updated != step.updated {
+			t.Fatalf("%s: %+v, %v", step.content, res, err)
+		}
+		if got, _ := os.ReadFile(res.Path); string(got) != step.content {
+			t.Fatalf("content = %q", got)
+		}
+		if st, _ := os.Stat(res.Path); st.Mode().Perm() != 0o644 {
+			t.Errorf("mode = %v, want 0644", st.Mode().Perm())
+		}
+	}
+	if st, _ := os.Stat(dir); st.Mode().Perm() != 0o755 {
+		t.Errorf("directory mode = %v, want 0755", st.Mode().Perm())
+	}
+}

@@ -70,6 +70,7 @@ const (
 
 	RootKeyChanged      = "root_key_changed"
 	RecoveryFileCreated = "recovery_file_created"
+	CertificateCreated  = "certificate_created"
 
 	AuditPruned = "audit_pruned"
 	// AuditCheckFailed says the log was found changed outside the app;
@@ -140,6 +141,8 @@ type RequestInfo struct {
 	// as-is and not trusted for anything.
 	ForwardedFor string
 	UserAgent    string
+	// PlainHTTP says the request crossed the network unencrypted.
+	PlainHTTP bool
 }
 
 // Middleware attaches the request's RequestInfo to its context.
@@ -153,6 +156,7 @@ func Middleware(next http.Handler) http.Handler {
 			IP:           ip,
 			ForwardedFor: truncate(r.Header.Get("X-Forwarded-For"), 200),
 			UserAgent:    truncate(r.UserAgent(), 200),
+			PlainHTTP:    r.TLS == nil,
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestKey{}, info)))
 	})

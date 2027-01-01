@@ -9,6 +9,7 @@
 package selfexport
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -37,14 +38,8 @@ func Publish(src, dir string) (Result, error) {
 	dst := filepath.Join(dir, FileName)
 	res := Result{Path: dst}
 
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		err := os.MkdirAll(dir, 0o755) //nolint:gosec // consumers running as other users must be able to enter the directory; it holds only a public executable
-		if err == nil {
-			err = os.Chmod(dir, 0o755) //nolint:gosec // see above; the server's umask would close it to them
-		}
-		if err != nil {
-			return res, fmt.Errorf("create %s: %w", dir, err)
-		}
+	if err := openDir(dir); err != nil {
+		return res, err
 	}
 
 	same, err := sameContent(src, dst)
@@ -63,36 +58,79 @@ func Publish(src, dir string) (Result, error) {
 		return res, fmt.Errorf("open %s: %w", src, err)
 	}
 	defer func() { _ = in.Close() }()
+	if err := replace(dst, in, 0o755); err != nil {
+		return res, err
+	}
+	res.Updated = true
+	return res, nil
+}
 
-	tmp, err := os.CreateTemp(dir, ".voidgrid-secrets-*")
+// PublishFile puts a public file called name beside the program, readable
+// by any user.
+func PublishFile(dir, name string, content []byte) (Result, error) {
+	res := Result{Path: filepath.Join(dir, name)}
+	if err := openDir(dir); err != nil {
+		return res, err
+	}
+	if old, err := os.ReadFile(res.Path); err == nil && bytes.Equal(old, content) {
+		if err := os.Chmod(res.Path, 0o644); err != nil { //nolint:gosec // public, for other users to read
+			return res, fmt.Errorf("set mode of %s: %w", res.Path, err)
+		}
+		return res, nil
+	}
+	if err := replace(res.Path, bytes.NewReader(content), 0o644); err != nil {
+		return res, err
+	}
+	res.Updated = true
+	return res, nil
+}
+
+// openDir creates dir, if needed, so that any user can enter it.
+func openDir(dir string) error {
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		return nil //nolint:nilerr // writing into it reports anything else
+	}
+	err := os.MkdirAll(dir, 0o755) //nolint:gosec // consumers running as other users must be able to enter the directory; it holds only public files
+	if err == nil {
+		err = os.Chmod(dir, 0o755) //nolint:gosec // see above; the server's umask would close it to them
+	}
 	if err != nil {
-		return res, fmt.Errorf("write into %s: %w", dir, err)
+		return fmt.Errorf("create %s: %w", dir, err)
+	}
+	return nil
+}
+
+// replace writes content beside dst and renames it into place.
+func replace(dst string, content io.Reader, mode os.FileMode) error {
+	dir := filepath.Dir(dst)
+	tmp, err := os.CreateTemp(dir, ".voidgrid-*")
+	if err != nil {
+		return fmt.Errorf("write into %s: %w", dir, err)
 	}
 	tmpName := tmp.Name()
 	cleanup := func() { _ = tmp.Close(); _ = os.Remove(tmpName) }
 
-	if _, err := io.Copy(tmp, in); err != nil {
+	if _, err := io.Copy(tmp, content); err != nil {
 		cleanup()
-		return res, fmt.Errorf("copy executable: %w", err)
+		return fmt.Errorf("write %s: %w", dst, err)
 	}
-	if err := tmp.Chmod(0o755); err != nil { //nolint:gosec // an executable other users must be able to run
+	if err := tmp.Chmod(mode); err != nil {
 		cleanup()
-		return res, fmt.Errorf("set mode: %w", err)
+		return fmt.Errorf("set mode: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {
 		cleanup()
-		return res, fmt.Errorf("sync: %w", err)
+		return fmt.Errorf("sync: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpName)
-		return res, fmt.Errorf("close: %w", err)
+		return fmt.Errorf("close: %w", err)
 	}
 	if err := os.Rename(tmpName, dst); err != nil {
 		_ = os.Remove(tmpName)
-		return res, fmt.Errorf("replace %s: %w", dst, err)
+		return fmt.Errorf("replace %s: %w", dst, err)
 	}
-	res.Updated = true
-	return res, nil
+	return nil
 }
 
 // sameContent reports whether dst exists and holds the same bytes as src.

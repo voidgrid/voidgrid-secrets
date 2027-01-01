@@ -154,4 +154,5 @@ func sayNextSteps(say func(string, ...any), cfg config.Config, oldKey string) {
 	say("  4. backups from before today need the old key (%s). Keep it apart from them, or delete it", oldKey)
 	say("     together with those backups and the copies named %s.before-key-change-...", filepath.Base(cfg.DBPath))
 	say("If the old key leaked, also replace the secrets themselves: whoever has it can read old copies.")
+	say("Replace the server's certificate as well then: voidgrid-secrets certificate -new")
 }

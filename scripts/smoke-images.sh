@@ -48,6 +48,16 @@ for image in "$@"; do
   docker run --rm --network none -v "$id-bin:/opt/voidgrid:ro" --entrypoint /opt/voidgrid/voidgrid-secrets \
     busybox:1.37 version || fail "the exported program does not run"
 
+  # What containers use: the program and certificate the server publishes. A
+  # made-up token must get as far as an answer from the server, which shows
+  # the certificate check passed; plain HTTP must not get that far.
+  for try in "https:server returned" "http:plain HTTP is refused"; do
+    out="$(docker run --rm --network "container:$id" -v "$id-data:/d:ro" --user 1000:1000 -e VOIDGRID_TOKEN=x \
+      --entrypoint /d/bin/voidgrid-secrets busybox:1.37 run --timeout 1s --url "${try%%:*}://localhost:8780" -- true 2>&1)" &&
+      fail "run worked with a made-up token"
+    [[ "$out" = *"${try#*:}"* ]] || fail "run over ${try%%:*}: $out"
+  done
+
   docker stop "$id" >/dev/null
   [ "$(docker inspect -f '{{.State.ExitCode}}' "$id")" = 0 ] || fail "did not stop cleanly"
   docker rm "$id" >/dev/null

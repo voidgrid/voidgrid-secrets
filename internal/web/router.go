@@ -22,6 +22,8 @@ type Deps struct {
 	Audit        *AuditHandler
 	Account      *AccountHandler
 	Settings     *SettingsHandler
+	// Notices returns warnings to show on every page; nil means none.
+	Notices func() []string
 }
 
 // NewRouter builds the web UI's router: the setup wizard (reachable only
@@ -34,6 +36,7 @@ func NewRouter(deps Deps) http.Handler {
 
 	r := chi.NewMux()
 	r.Use(securityHeaders)
+	pageNotices.Store(&deps.Notices)
 
 	r.Handle("/static/*", http.FileServerFS(webassets.FS))
 

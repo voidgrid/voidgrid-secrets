@@ -144,57 +144,167 @@ works with it:
 
 `/data` stays writable, because it is a volume. `/tmp` is needed for `backup`.
 
-## 3. HTTPS, or a trusted network
+## 3. HTTPS
 
-The app serves plain HTTP on port 8780 (not TLS, despite what the port
-number might suggest) and has no TLS of its own. Sign-in cookies are
-marked `Secure`, which browsers drop over plain HTTP, so by default sign-in
-works only over HTTPS: put a reverse proxy (Caddy, Traefik, nginx) in front
-of it and have it send `X-Forwarded-Proto: https`.
+The app speaks HTTPS only, on port 8780. It refuses plain HTTP, and so do `run`
+and the agent, before they send anything.
 
-**HSTS belongs on the proxy.** Once your proxy serves the app over HTTPS, have
-it also send `Strict-Transport-Security: max-age=31536000`, so browsers
-refuse to fall back to plain HTTP for that hostname. The app doesn't send it
-itself because it also serves plain HTTP on the trusted networks below, and
-HSTS only applies to the hostname the header came from, not to the LAN
-address. Start with a short `max-age` (a day) while you check that nothing
-else on the same domain still needs plain HTTP, and avoid `includeSubDomains`
-unless every subdomain is HTTPS-only. How you add a header depends on your
-proxy; the value is the same everywhere.
+**Its certificate is its own.** At its first start the server makes a small
+certificate authority, valid for 10 years, and uses it to issue its certificate,
+which it renews by itself. The authority's private key is in the database,
+encrypted by the root key. Its public certificate is published as
+`voidgrid-ca.crt` beside the program, in `/data/bin`:
 
-For a homelab you can instead allow plain-HTTP sign-in from your own
-networks. Set `VOIDGRID_HTTP_ALLOWED_NETS` to a comma-separated list of
-CIDRs - for example your LAN and Tailscale - in the `.env` file next to
-your compose file (the example compose file passes it through):
+- **Containers** that mount that folder find it there by themselves
+  ([runtime-injection.md](runtime-injection.md#2-get-the-binary-into-the-container)).
+- **A reverse proxy** needs a copy, below. To print it:
 
-```sh
-VOIDGRID_HTTP_ALLOWED_NETS=192.168.1.0/24,100.64.0.0/10,fd7a:115c:a1e0::/48
+  ```sh
+  docker compose exec -T voidgrid-secrets voidgrid-secrets certificate > voidgrid-ca.crt
+  ```
+
+The server's certificate always carries the name `voidgrid-secrets.internal`, whatever
+the container is called. The authority can vouch for that name only, so trusting
+it gives it no say over any other site.
+
+### Reverse proxy
+
+Browsers don't know this certificate, so put a reverse proxy with a certificate
+they trust in front. The proxy has to connect to the app over HTTPS too, and
+check that it reaches the right server. Put `voidgrid-ca.crt` where the proxy can
+read it, then:
+
+**Traefik**, in a dynamic configuration file (labels can't define this part):
+
+```yaml
+http:
+  serversTransports:
+    voidgrid-secrets:
+      serverName: voidgrid-secrets.internal
+      rootCAs:
+        - /etc/traefik/voidgrid-ca.crt
 ```
 
-(`100.64.0.0/10` and `fd7a:115c:a1e0::/48` are Tailscale's IPv4 and IPv6
-ranges.) How it works:
+and on the voidgrid-secrets container, with your own service name for `vgs`:
 
-- It is empty by default, so nothing changes until you set it.
-- It matches the **TCP peer address** of the connection. `X-Forwarded-For`
-  is never trusted, since a spoofed header could otherwise switch `Secure`
-  off.
-- From a listed network, plain HTTP works: `Secure` is dropped from the
-  cookies. HTTPS (direct, or `X-Forwarded-Proto: https` from your proxy)
-  always keeps `Secure`.
-- From anywhere else, sign-in, recovery and setup over plain HTTP are
-  refused with a "use HTTPS" message. Machine-token API calls
-  (`/api/v1/env`, `/api/v1/secrets`) are not affected.
-- Behind a reverse proxy the peer address is the proxy's, not the
-  browser's. That is fine when the proxy speaks HTTPS to browsers; if
-  you want to allow plain HTTP through it, list the proxy's network.
-- With a published Docker port, connections made from the Docker host
-  itself appear to come from the compose network's gateway (for example
-  `172.19.0.1`, measured), not `127.0.0.1`. Add `172.16.0.0/12`, which covers
-  Docker's default ranges, if you sign in from the host.
+```yaml
+    labels:
+      - "traefik.http.services.vgs.loadbalancer.server.port=8780"
+      - "traefik.http.services.vgs.loadbalancer.server.scheme=https"
+      - "traefik.http.services.vgs.loadbalancer.serversTransport=voidgrid-secrets@file"
+```
 
-The published port in the example compose file is open on all interfaces,
-which this setup needs. If a proxy on the same host is the only client,
-use the commented `127.0.0.1:8780:8780` line there instead.
+**Caddy**:
+
+```text
+secrets.example.com {
+  reverse_proxy https://voidgrid-secrets:8780 {
+    transport http {
+      tls_server_name voidgrid-secrets.internal
+      tls_trust_pool file /etc/caddy/voidgrid-ca.crt
+    }
+  }
+}
+```
+
+**nginx**, in the `location` block:
+
+```text
+proxy_pass https://voidgrid-secrets:8780;
+proxy_set_header Host $host;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_ssl_verify on;
+proxy_ssl_trusted_certificate /etc/nginx/voidgrid-ca.crt;
+proxy_ssl_name voidgrid-secrets.internal;
+```
+
+If the proxy answers with a 500 or 502 error, its copy of the certificate is
+missing, old or not the right one.
+
+**HSTS belongs on the proxy.** Have it send
+`Strict-Transport-Security: max-age=31536000`, so browsers refuse to fall back to
+plain HTTP for that hostname. Start with a short `max-age` (a day) while you
+check that nothing else on the same domain still needs plain HTTP, and avoid
+`includeSubDomains` unless every subdomain is HTTPS-only.
+
+If a proxy on the same host is the only client, use the commented
+`127.0.0.1:8780:8780` line in the example compose file, or publish no port.
+
+**Without a reverse proxy**, `https://<address>:8780` works, but the browser warns
+about the certificate. To avoid the warning, make `voidgrid-secrets.internal` point
+to the server in your own DNS, import `voidgrid-ca.crt` into the browser as an
+authority, and open `https://voidgrid-secrets.internal:8780`.
+
+### Allowing plain HTTP while you move containers
+
+`VOIDGRID_ALLOW_HTTP=true` on the server makes the same port accept plain HTTP
+beside HTTPS, so containers can move one at a time. It is meant to be temporary:
+
+- Only API calls with a machine token work over plain HTTP. Signing in and every
+  page always need HTTPS, also from the reverse proxy.
+- Every page and the log show a warning while it is on.
+- The audit log marks what came over plain HTTP with `plain_http`, so you can see
+  which containers still have to move.
+- A container that uses the new `run` or agent with an `http://` address needs
+  `VOIDGRID_ALLOW_HTTP=true` as well. Older copies of `run` don't.
+
+Whoever can read the network between the two then sees the token and the secrets.
+
+### Limiting which networks can connect
+
+`VOIDGRID_ALLOWED_NETS` lists the networks that may use the server at all, pages and
+API alike. From anywhere else, even a correct password or token is refused. It
+comes on top of HTTPS and signing in, and is off while empty.
+
+```yaml
+    environment:
+      # Your LAN, and the Docker network your containers reach this server on.
+      VOIDGRID_ALLOWED_NETS: 192.168.1.0/24,172.20.0.0/16
+      # The Docker network your reverse proxy connects from.
+      VOIDGRID_TRUSTED_PROXIES: 172.21.0.0/16
+```
+
+To see a Docker network's addresses:
+
+```sh
+docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' NETWORK
+```
+
+- **List your containers' networks too,** or `run` and the agent are refused. An
+  agent that is refused this way keeps the files it has already written.
+- **Behind a reverse proxy** every visitor arrives from the proxy's address, so the
+  server needs the real one from the `X-Forwarded-For` header. Anyone can send
+  that header, so it is believed only from `VOIDGRID_TRUSTED_PROXIES`. Requests
+  passed on by a proxy that isn't listed are refused.
+- **Your proxy has to send that header.** Traefik and Caddy do by themselves, nginx
+  with the line above. From a proxy that sends nothing, the server sees only the
+  proxy's own address, and if that is allowed, so is everyone behind it.
+- **A trusted proxy is believed completely.** Any container in a network you list
+  under `VOIDGRID_TRUSTED_PROXIES` can claim any address. If other containers share
+  that network, give the proxy a fixed address and list only that.
+- **Check that Docker passes on real addresses.** Depending on its network setup,
+  visitors can appear to come from the network's own gateway, such as `172.20.0.1`.
+  If that network is allowed, so is everyone. Sign in from another device and look
+  at `ip` and `forwarded_for` in the audit log: one of them should be that device.
+
+Refused requests are in the container's log with the address the server saw, at
+most once a minute for each, and not in the audit log. If you locked yourself out,
+correct the list and recreate the container. The server's own health check always
+works.
+
+### Replacing the certificate
+
+Do this if the root key and a copy of the database may have leaked, or when the
+server warns that the authority is about to expire (from a year before):
+
+```sh
+docker compose stop voidgrid-secrets
+docker compose run --rm voidgrid-secrets certificate -new
+docker compose up -d voidgrid-secrets
+```
+
+Containers that mount the published folder follow by themselves. Replace the copy
+in your reverse proxy, and any other you made.
 
 ## 4. Finish first-run setup
 
@@ -427,7 +537,21 @@ attention, such as a changed port or setting.
   | your own health check with `wget` | remove it: the image has one |
 
   Remove the old `entrypoint` line of the helper service, or `command` is
-  passed to `cp`. Containers that mount the server's `data/bin` need no change.
+  passed to `cp`.
+
+- **HTTPS only.** Nothing answers over plain HTTP any more
+  ([HTTPS](#3-https)). Before upgrading, plan for:
+  - your **reverse proxy**, which has to use HTTPS and check the certificate;
+  - `VOIDGRID_URL` in every container, from `http://` to `https://`. Containers that
+    mount the server's `data/bin` need nothing else. For others see
+    [runtime-injection.md](runtime-injection.md#2-get-the-binary-into-the-container);
+  - `VOIDGRID_ALLOW_HTTP=true` on the server, if you'd rather move the containers one
+    at a time. An older `run` or agent keeps working with it. Without it, `run` stops
+    with `server returned 400`, and a running agent keeps its files as they were;
+  - `VOIDGRID_HTTP_ALLOWED_NETS`, which no longer does anything. Remove it. The new
+    `VOIDGRID_ALLOWED_NETS` does a different job
+    ([who can connect at all](#limiting-which-networks-can-connect)), so don't copy
+    the old list without adding your containers' networks.
 
 - **The first start changes how the TOTP and OIDC secrets are encrypted**, so
   `v0.1.0` can't read the upgraded database. Going back means restoring the copy
@@ -445,7 +569,7 @@ proxy, and `VOIDGRID_URL` in consumers.
 
 ## Health
 
-The image has a built-in healthcheck, `voidgrid-secrets healthcheck`: it asks the app for
+The image has a built-in healthcheck, `voidgrid-secrets healthcheck`: it asks the app over HTTPS for
 `/api/v1/setup/status`, which only answers once the app has opened and
 migrated its database. `docker ps` shows `healthy`, and other services can wait for
 it with `depends_on: voidgrid-secrets: condition: service_healthy`.
@@ -462,15 +586,17 @@ the provider reachable, and recovery-code login keeps working meanwhile.
 ## Environment variables
 
 The first three are set in the image (the export directory follows the database path); you normally don't need to change
-them. `VOIDGRID_HTTP_ALLOWED_NETS` is yours to set.
+them.
 
 | Variable | Default in the image | Purpose |
 | --- | --- | --- |
 | `VOIDGRID_LISTEN_ADDR` | `0.0.0.0:8780` | Address the API + web UI bind to |
 | `VOIDGRID_DB_PATH` | `/data/voidgrid.db` | The SQLite database file |
 | `VOIDGRID_ROOT_KEY_PATH` | `/run/secrets/voidgrid-root-key` | Root encryption key file |
-| `VOIDGRID_EXPORT_DIR` | `bin` beside the database (`/data/bin`) | Where the server publishes its own executable for consumers to mount; empty turns it off. See [runtime-injection.md](runtime-injection.md#2-get-the-binary-into-the-container) |
-| `VOIDGRID_HTTP_ALLOWED_NETS` | empty | Comma-separated CIDRs allowed to sign in over plain HTTP; see [section 3](#3-https-or-a-trusted-network) |
+| `VOIDGRID_EXPORT_DIR` | `bin` beside the database (`/data/bin`) | Where the server publishes its own executable and certificate for consumers to mount; empty turns it off. See [runtime-injection.md](runtime-injection.md#2-get-the-binary-into-the-container) |
+| `VOIDGRID_ALLOWED_NETS` | empty (everyone) | Comma-separated networks that may connect; see [section 3](#limiting-which-networks-can-connect) |
+| `VOIDGRID_TRUSTED_PROXIES` | empty | Reverse proxies believed about a visitor's address, for `VOIDGRID_ALLOWED_NETS` |
+| `VOIDGRID_ALLOW_HTTP` | off | `true` also accepts plain HTTP from machine tokens; see [section 3](#allowing-plain-http-while-you-move-containers) |
 
 ## Using secrets from other containers
 

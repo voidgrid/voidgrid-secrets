@@ -23,10 +23,10 @@ sign-in. Found a security problem? See [SECURITY.md](SECURITY.md).
 
 - Docker - the only thing needed to run, build, or develop this project.
 - If you decide to ignore my warning and expose this to the internet then this is the bare minimum
-  - A reverse proxy that terminates HTTPS in front of it (Caddy, Traefik,
-  nginx): the app serves plain HTTP, and its session cookies require HTTPS
-  except from networks you list in `VOIDGRID_HTTP_ALLOWED_NETS` (see
-  [docs/deployment.md](docs/deployment.md#3-https-or-a-trusted-network)).
+  - A reverse proxy in front of it (Caddy, Traefik, nginx) with a
+  certificate browsers trust. The app speaks HTTPS only, with a certificate
+  of its own that your containers check and browsers don't know (see
+  [docs/deployment.md](docs/deployment.md#3-https)).
   - Again, do not fucking do this
 - Optionally, an OIDC identity provider (e.g. Pocket ID) if you'd rather
   not use password + TOTP sign-in.
@@ -66,7 +66,7 @@ shell or tools) or `-alpine` (both, for troubleshooting); see
 ## Documentation
 
 - [docs/deployment.md](docs/deployment.md) - running the image, the root
-  key, its recovery file and how to change it, volumes, HTTPS or trusted networks, backup and restore, looking
+  key, its recovery file and how to change it, volumes, HTTPS and reverse proxies, backup and restore, looking
   inside the database, moving from rqlite, upgrading, restarts,
   environment variables, using secrets from other containers.
 - [docs/first-steps.md](docs/first-steps.md) - add a secret, create a token,

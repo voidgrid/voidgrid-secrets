@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"net/http"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -22,10 +22,12 @@ import (
 	"github.com/voidgrid/voidgrid-secrets/internal/crypto"
 	"github.com/voidgrid/voidgrid-secrets/internal/httpsec"
 	"github.com/voidgrid/voidgrid-secrets/internal/model"
+	"github.com/voidgrid/voidgrid-secrets/internal/netallow"
 	"github.com/voidgrid/voidgrid-secrets/internal/recovery"
 	"github.com/voidgrid/voidgrid-secrets/internal/selfexport"
 	"github.com/voidgrid/voidgrid-secrets/internal/setup"
 	"github.com/voidgrid/voidgrid-secrets/internal/storage"
+	"github.com/voidgrid/voidgrid-secrets/internal/tlscert"
 	"github.com/voidgrid/voidgrid-secrets/internal/version"
 	"github.com/voidgrid/voidgrid-secrets/internal/web"
 )
@@ -64,6 +66,14 @@ func runServer(cfg config.Config) error {
 	}
 
 	auditRepo := storage.NewAuditRepo(db)
+	authority, certs, err := openCertificates(context.Background(), db, rootKey, cfg.ExportDir, auditRepo)
+	if err != nil {
+		return err
+	}
+	if os.Getenv("VOIDGRID_HTTP_ALLOWED_NETS") != "" {
+		log.Printf("VOIDGRID_HTTP_ALLOWED_NETS no longer does anything: signing in always needs HTTPS. Remove it. " +
+			"To limit who can connect at all, use VOIDGRID_ALLOWED_NETS, which has to include your containers' networks.")
+	}
 	secretRepo := storage.NewSecretRepo(db, rootKey)
 	tokenRepo := storage.NewTokenRepo(db)
 	userRepo := storage.NewUserRepo(db, rootKey)
@@ -137,6 +147,16 @@ func runServer(cfg config.Config) error {
 		Audit:        web.NewAuditHandler(auditRepo, tokenRepo, settingsRepo),
 		Account:      web.NewAccountHandler(loginService, recoveryService, userRepo, oidcProvider, auditRepo),
 		Settings:     web.NewSettingsHandler(settingsRepo, auditRepo),
+		Notices: func() []string {
+			var out []string
+			if cfg.AllowHTTP {
+				out = append(out, allowHTTPNotice)
+			}
+			if n := expiryNotice(authority, time.Now()); n != "" {
+				out = append(out, n)
+			}
+			return out
+		},
 	})
 
 	root := chi.NewMux()
@@ -150,19 +170,20 @@ func runServer(cfg config.Config) error {
 	root.Handle("/schemas/*", apiHandler)
 	root.Handle("/*", webHandler)
 
-	fmt.Printf("voidgrid-secrets %s listening on %s\n", version.Version, cfg.ListenAddr)
-	srv := &http.Server{
-		Addr: cfg.ListenAddr,
-		// audit.Middleware attaches the client address to every audit
-		// entry recorded while handling a request.
-		Handler: audit.Middleware(httpsec.Middleware(cfg.HTTPAllowedNets)(root)),
-		// Bound how long a client can hold a connection without finishing
-		// a request (slowloris). Every request here is small and quick.
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       120 * time.Second,
-		MaxHeaderBytes:    64 << 10,
+	ln, err := net.Listen("tcp", cfg.ListenAddr)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("voidgrid-secrets %s listening on %s (HTTPS)\n", version.Version, cfg.ListenAddr)
+	if cfg.AllowHTTP {
+		log.Printf("WARNING: %s", allowHTTPNotice)
+	}
+
+	switch {
+	case len(cfg.AllowedNets) > 0:
+		log.Printf("only these networks may connect: %v (reverse proxies believed about who the visitor is: %v)", cfg.AllowedNets, cfg.TrustedProxies)
+	case len(cfg.TrustedProxies) > 0:
+		log.Printf("VOIDGRID_TRUSTED_PROXIES does nothing without VOIDGRID_ALLOWED_NETS: every network may connect")
 	}
 
 	// This process is PID 1 in the container: handle SIGTERM (docker stop)
@@ -170,20 +191,48 @@ func runServer(cfg config.Config) error {
 	// its write-ahead log is checkpointed.
 	stop, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
-	serveErr := make(chan error, 1)
-	go func() { serveErr <- srv.ListenAndServe() }()
-	select {
-	case err := <-serveErr:
-		return err
-	case <-stop.Done():
-		log.Printf("shutting down")
-		ctx, done := context.WithTimeout(context.Background(), 10*time.Second)
-		defer done()
-		if err := srv.Shutdown(ctx); err != nil {
-			return fmt.Errorf("shutdown: %w", err)
-		}
-		return nil
+	// audit.Middleware attaches the client address to every audit entry
+	// recorded while handling a request.
+	handler := netallow.Middleware(cfg.AllowedNets, cfg.TrustedProxies)(audit.Middleware(httpsec.Middleware(root)))
+	return serve(stop, ln, handler, certs.Config(), cfg.AllowHTTP)
+}
+
+const allowHTTPNotice = "VOIDGRID_ALLOW_HTTP is on, so containers may still fetch secrets over plain HTTP, unencrypted. " +
+	"Entries marked plain_http in the audit log show which ones do. Move them to https:// and remove the setting."
+
+// openCertificates loads the server's certificate authority, making it at
+// the first start, publishes its certificate and issues the server's own.
+func openCertificates(ctx context.Context, db *storage.DB, rootKey []byte, exportDir string, auditLog audit.Logger) (*tlscert.Authority, *tlscert.Renewer, error) {
+	authority, created, err := db.TLSAuthority(ctx, rootKey)
+	if err != nil {
+		return nil, nil, err
 	}
+	if created {
+		audit.Record(ctx, auditLog, audit.Event{Actor: audit.System(), Action: audit.CertificateCreated, ResourceType: "certificate"})
+	}
+	if exportDir != "" {
+		res, err := selfexport.PublishFile(exportDir, tlscert.FileName, authority.CertPEM)
+		switch {
+		case err != nil:
+			log.Printf("export: could not publish the certificate to %s (print it with 'voidgrid-secrets certificate'): %v", exportDir, err)
+		case res.Updated:
+			log.Printf("export: published %s, which containers recognise this server by", res.Path)
+		}
+	}
+	if notice := expiryNotice(authority, time.Now()); notice != "" {
+		log.Printf("WARNING: %s", notice)
+	}
+	certs, err := tlscert.NewRenewer(authority)
+	return authority, certs, err
+}
+
+// expiryNotice says when the authority needs replacing, or "".
+func expiryNotice(a *tlscert.Authority, now time.Time) string {
+	if now.Before(a.NotAfter().Add(-tlscert.ExpiryWarning)) {
+		return ""
+	}
+	return fmt.Sprintf("The server's certificate authority expires on %s, after which containers refuse this server. Stop it and run 'voidgrid-secrets certificate -new'.",
+		a.NotAfter().UTC().Format("2006-01-02"))
 }
 
 // publishSelf copies this executable into dir (if set) so other containers
