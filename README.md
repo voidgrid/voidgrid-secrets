@@ -91,8 +91,8 @@ shell or tools) or `-alpine` (both, for troubleshooting); see
 
 ## Known vulnerabilities
 
-What we know is open in the newest release, and whether it affects the container. **Last checked 2026-12-31,
-for `v1.0.0-beta.2`.** New ones can turn up any day, so treat this as a snapshot.
+What we know is open in the newest release, and whether it affects the container. **Last checked 2027-01-01,
+for `v1.0.0-beta.3`.** New ones can turn up any day, so treat this as a snapshot.
 
 | Where | Known problem | Images | Does it affect the container? |
 | --- | --- | --- | --- |
@@ -100,13 +100,13 @@ for `v1.0.0-beta.2`.** New ones can turn up any day, so treat this as a snapshot
 | SQLite 3.55.0, built into the program | [CVE-2026-162672](https://www.cve.org/CVERecord?id=CVE-2026-162672): SQL can get around the protection of full-text search and R-Tree's internal tables | Both | **No.** Neither feature is built in |
 | SQLite 3.55.0, built into the program | [CVE-2026-162312](https://www.cve.org/CVERecord?id=CVE-2026-162312): SQL using the JSON table functions can read the program's memory | Both | **No.** The program doesn't use them, and never runs SQL from outside |
 | SQLite 3.55.0, built into the program | [CVE-2026-162442](https://www.cve.org/CVERecord?id=CVE-2026-162442): a crafted database or SQL with nested generated columns can crash the program | Both | **Not in practice.** The program has no such columns and never runs SQL from outside. Someone who can replace the database file could crash it, but they can already break it by damaging that file |
-| This program, `v1.0.0-beta.1` and `beta.2` | The database's working files (`voidgrid.db-wal` and `voidgrid.db-shm`) can be read by every user on the host. Secret values in them are encrypted, but names, audit entries and the hashes of passwords and sessions may not be | Both | **Yes, if other people or programs have an account on the host.** Fixed in the next release. Until then, run `chmod 700` on the data folder |
+| This program, `v1.0.0-beta.1` and `beta.2` | The database's working files (`voidgrid.db-wal` and `voidgrid.db-shm`) can be read by every user on the host. Secret values in them are encrypted, but names, audit entries and the hashes of passwords and sessions may not be | Both | **Not from `v1.0.0-beta.3` on, where it is fixed.** In the two older versions yes, if other people or programs have an account on the host: upgrade, or run `chmod 700` on the data folder |
 | busybox 1.38.0 | [CVE-2026-157324](https://www.cve.org/CVERecord?id=CVE-2026-157324): its web server lets a request set a proxy for CGI scripts | `-alpine` | **No.** Nothing starts that web server |
 | busybox 1.38.0 | [CVE-2026-157325](https://www.cve.org/CVERecord?id=CVE-2026-157325): `wget` can pass a password in a URL on to another site | `-alpine` | **Not by itself.** The program never runs `wget`. It matters only if you run `wget` in the container with a password in the address |
 | OpenSSL 3.5.10 | [CVE-2026-120664](https://openssl-library.org/news/secadv/20261222.txt): checking a crafted certificate can use a lot of processor time | `-alpine` | **No.** The program uses Go's own TLS. OpenSSL is only there for Alpine's tools. The fixed release is due 2027-01-26 |
 
-`-hardened` contains neither busybox nor OpenSSL, which is why it's the suggested image. Apart from
-the file permissions above, we know of no open vulnerability in the Go code or its other libraries.
+`-hardened` contains neither busybox nor OpenSSL, which is why it's the suggested image. We know
+of no open vulnerability in the Go code or its other libraries.
 
 **`v0.1.0-beta.17` and older are worse off.** They have known holes in the library behind OIDC sign-in that can
 crash the server or tie up its processor, an older SQLite, and an Alpine version that no longer gets security
