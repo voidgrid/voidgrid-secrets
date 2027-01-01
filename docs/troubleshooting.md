@@ -7,28 +7,40 @@ directory with your compose file; with plain `docker run`, use
 
 ## The web UI
 
-### "Sign-in over plain HTTP is not allowed from this address"
+### "Client sent an HTTP request to an HTTPS server"
 
-You reached the app over `http://` from an address that is not listed in
-`VOIDGRID_HTTP_ALLOWED_NETS`. Either put a reverse proxy with HTTPS in front
-(it must send `X-Forwarded-Proto: https`), or list your networks in the
-`.env` file next to your compose file and recreate the container:
+You opened `http://`, or your reverse proxy connects to the app over plain HTTP.
+The app speaks HTTPS only: see [deployment.md](deployment.md#3-https) for the
+address to open and for the proxy's settings.
+
+### "This page needs HTTPS"
+
+The same, on a server with `VOIDGRID_ALLOW_HTTP` on. That setting is for containers
+only; pages always need HTTPS.
+
+### "This server does not accept connections from your network"
+
+`VOIDGRID_ALLOWED_NETS` is set and doesn't cover the address the server saw. `run`
+and the agent show the same message after `server returned 400`. The container's log
+has the address and the reason:
+
+- **"is not in VOIDGRID_ALLOWED_NETS":** add its network, if it should have access.
+- **"passes on requests for others":** it's your reverse proxy. Add it to
+  `VOIDGRID_TRUSTED_PROXIES`.
+
+See [deployment.md](deployment.md#limiting-which-networks-can-connect).
+
+### The reverse proxy answers 500 or 502
+
+It reaches the app but doesn't accept its certificate, or doesn't reach it at
+all. Compare its copy of the certificate with the server's, which prints it with:
 
 ```sh
-VOIDGRID_HTTP_ALLOWED_NETS=192.168.1.0/24,100.64.0.0/10,fd7a:115c:a1e0::/48
+docker compose exec -T voidgrid-secrets voidgrid-secrets certificate
 ```
 
-Details and the Tailscale ranges are in
-[deployment.md](deployment.md#3-https-or-a-trusted-network). Two traps:
-
-- **Signing in from the Docker host itself:** the server sees the compose
-  network's gateway as the client, not `127.0.0.1` - for example
-  `172.19.0.1`. Add `172.16.0.0/12`, which covers Docker's default ranges.
-- **Behind a reverse proxy:** the server sees the proxy's address. Make the
-  proxy speak HTTPS to browsers and send `X-Forwarded-Proto: https`.
-
-To see which address the server sees, make one failed sign-in and look at
-the `ip` in its `login_failed` entry in the audit log (`/audit`).
+Also check that the proxy expects the name `voidgrid-secrets.internal`
+([deployment.md](deployment.md#reverse-proxy)).
 
 ### "too many failed attempts - try again in 15 minutes"
 
@@ -57,8 +69,9 @@ the setup page; they must match exactly.
 
 Behind a reverse proxy each entry records two addresses: `ip` is the
 connecting address (your proxy) and `forwarded_for` is what the proxy
-reported as the client. The app records `forwarded_for` as received and never
-trusts it for decisions. If `forwarded_for` is your router's address rather
+reported as the client. The app records `forwarded_for` as received, and
+acts on it only for `VOIDGRID_ALLOWED_NETS`, from a proxy in
+`VOIDGRID_TRUSTED_PROXIES`. If `forwarded_for` is your router's address rather
 than your device's, the proxy is receiving your traffic through the router
 (NAT hairpin) and the real address is already gone before the app sees it -
 fix that at the proxy or network, not in the app. Both fields are in the
@@ -205,7 +218,31 @@ audit log. A revoked token can't be revived; create a new one.
 `--token-file`, `VOIDGRID_TOKEN_FILE` or `VOIDGRID_TOKEN`
 ([runtime-injection.md](runtime-injection.md)).
 
-### `run: waiting for http://...` and then it gives up
+### `run: plain HTTP is refused`
+
+`VOIDGRID_URL` starts with `http://`. Change it to `https://`. Nothing was sent. If
+the server still accepts plain HTTP for now, `VOIDGRID_ALLOW_HTTP=true` in the
+container allows it here as well
+([deployment.md](deployment.md#allowing-plain-http-while-you-move-containers)).
+
+### `server returned 400: no detail`
+
+An older copy of `run` or the agent used `http://` on a server that speaks HTTPS
+only. Change `VOIDGRID_URL` to `https://` and start the container again with the
+current copy.
+
+### `failed to verify certificate`
+
+`run` reached a server but couldn't tell that it is yours, so it sent nothing:
+
+- **"was not found beside this program":** `run` isn't used from the folder the
+  server publishes. Mount that folder, or point `VOIDGRID_CA_FILE` at a copy of
+  `voidgrid-ca.crt`.
+- **"is not the one ... belongs to":** the file is from another server, or from
+  before `certificate -new`. If neither fits, find out what answers at that
+  address before you change anything.
+
+### `run: waiting for https://...` and then it gives up
 
 The server is unreachable from the consumer: check `VOIDGRID_URL`, that both
 containers share a Docker network, and that the server is healthy. `run`

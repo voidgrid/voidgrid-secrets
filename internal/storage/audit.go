@@ -106,6 +106,9 @@ func (r *AuditRepo) insert(ctx context.Context, e audit.Event) error {
 		if info.UserAgent != "" {
 			meta["user_agent"] = info.UserAgent
 		}
+		if info.PlainHTTP {
+			meta["plain_http"] = "yes"
+		}
 	}
 	metaJSON, err := json.Marshal(meta)
 	if err != nil {

@@ -39,7 +39,7 @@ func (f *targetFlags) Set(s string) error {
 // as files on a shared in-memory volume until stopped.
 func runAgent(args []string) error {
 	fset := flag.NewFlagSet("agent", flag.ContinueOnError)
-	url := fset.String("url", os.Getenv("VOIDGRID_URL"), "voidgrid-secrets server URL (default $VOIDGRID_URL)")
+	connect := addConnectFlags(fset)
 	out := fset.String("out", "", "in-memory (tmpfs) directory to write each target's subdirectory into")
 	var targets targetFlags
 	fset.Var(&targets, "target", "NAME=TOKEN_FILE,gid=GID: write the secrets TOKEN_FILE's token may read to OUT/NAME, readable by group GID (repeatable)")
@@ -56,8 +56,9 @@ func runAgent(args []string) error {
 	if fset.NArg() > 0 {
 		return fmt.Errorf("agent: unexpected arguments %q", fset.Args())
 	}
-	if *url == "" {
-		return errors.New("agent: no server URL - set --url or VOIDGRID_URL")
+	client, err := connect.client(os.Stderr, "agent")
+	if err != nil {
+		return fmt.Errorf("agent: %w", err)
 	}
 	if *out == "" {
 		return errors.New("agent: no output directory - set --out")
@@ -68,8 +69,9 @@ func runAgent(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
-	err := agent.Run(ctx, agent.Options{
-		URL:       *url,
+	err = agent.Run(ctx, agent.Options{
+		URL:       *connect.url,
+		Client:    client,
 		OutDir:    *out,
 		Targets:   targets,
 		Interval:  *interval,

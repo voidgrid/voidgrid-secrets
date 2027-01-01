@@ -10,6 +10,7 @@ package web
 import (
 	"html/template"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/voidgrid/voidgrid-secrets/internal/model"
@@ -46,6 +47,18 @@ func (b basePage) stamp(t time.Time, layout string) string {
 
 var pages = map[string]*template.Template{}
 
+// pageNotices returns the warnings the layout shows on every page. It is
+// Deps.Notices, kept here because templates are parsed before any router
+// exists; a process has one router.
+var pageNotices atomic.Pointer[func() []string]
+
+func notices() []string {
+	if f := pageNotices.Load(); f != nil && *f != nil {
+		return (*f)()
+	}
+	return nil
+}
+
 func init() {
 	for _, name := range []string{
 		"setup_init", "setup_confirm", "setup_oidc", "setup_oidc_done",
@@ -53,7 +66,7 @@ func init() {
 		"secrets_list", "secret_new", "secret_detail",
 		"tokens", "token_new", "token_created", "token_detail", "token_add", "token_remove", "token_delete", "groups", "group_detail", "audit", "account", "settings", "settings_retention",
 	} {
-		pages[name] = template.Must(template.New("layout").ParseFS(
+		pages[name] = template.Must(template.New("layout").Funcs(template.FuncMap{"notices": notices}).ParseFS(
 			webassets.FS, "templates/layout.html", "templates/"+name+".html",
 		))
 	}

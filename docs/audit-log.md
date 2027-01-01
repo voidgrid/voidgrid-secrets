@@ -23,6 +23,7 @@ asks you to confirm, then deletes the older entries at once.
 | Machine tokens | `token_create`, `token_revoke`, `token_grant`, `token_ungrant`, `token_grants_set` (the token editor's save; lists the secret ids added, removed and changed) |
 | Groups | `group_create`, `group_rename`, `group_delete`, `group_members` |
 | Root key | `root_key_changed`, `recovery_file_created` |
+| Certificate | `certificate_created` |
 | Housekeeping | `audit_pruned`, `audit_check_failed`, `audit_problem_accepted` |
 
 `reveal` covers every way a value leaves the server: the "show" button in
@@ -48,7 +49,9 @@ Each entry has:
 - **Where from**: the connecting address (`ip`), plus the
   `X-Forwarded-For` header and user agent as received. Behind a reverse
   proxy, `ip` is the proxy; `forwarded_for` is whatever the proxy (or, if
-  it doesn't set one, the client) sent, so treat it as a hint.
+  it doesn't set one, the client) sent, so treat it as a hint. `plain_http`
+  marks a request that came over plain HTTP
+  ([deployment.md](deployment.md#allowing-plain-http-while-you-move-containers)).
 
 Secret values, passwords, tokens, TOTP codes and recovery codes are never
 recorded. Failure reasons appear only here, never to whoever is signing

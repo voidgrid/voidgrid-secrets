@@ -37,6 +37,8 @@ func main() {
 		err = runRotateRootKey(os.Args[2:])
 	case len(os.Args) > 1 && os.Args[1] == "recovery-file":
 		err = runRecoveryFile(os.Args[2:])
+	case len(os.Args) > 1 && os.Args[1] == "certificate":
+		err = runCertificate(os.Args[2:])
 	case len(os.Args) > 1 && os.Args[1] == "version":
 		err = runVersion(os.Args[2:])
 	default:

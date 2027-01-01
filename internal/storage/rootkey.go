@@ -46,6 +46,8 @@ type lockedKind struct {
 	ad     func(id string) []byte
 	// boundFromStart is false for kinds v0.1.0 stored without ad.
 	boundFromStart bool
+	// table is set for kinds a database from an older version lacks.
+	table string
 }
 
 var lockedKinds = []lockedKind{
@@ -74,11 +76,24 @@ var lockedKinds = []lockedKind{
 		update: `UPDATE account_resets SET totp_secret_enc = ?, totp_secret_nonce = ? WHERE code_hash = ?`,
 		ad:     resetTOTPAD,
 	},
+	{
+		name:           "certificate authority key",
+		query:          `SELECT CAST(id AS TEXT), key_enc, key_nonce FROM tls_authority`,
+		update:         `UPDATE tls_authority SET key_enc = ?, key_nonce = ? WHERE id = CAST(? AS INTEGER)`,
+		ad:             func(string) []byte { return tlsAuthorityAD },
+		boundFromStart: true,
+		table:          "tls_authority",
+	},
 }
 
 type lockedValue struct{ id, enc, nonce string }
 
 func (k lockedKind) values(ctx context.Context, q querier) ([]lockedValue, error) {
+	if k.table != "" {
+		if ok, err := tableExists(ctx, q, k.table); err != nil || !ok {
+			return nil, err
+		}
+	}
 	rows, err := q.QueryContext(ctx, k.query)
 	if err != nil {
 		return nil, fmt.Errorf("storage: read %s: %w", k.name, err)

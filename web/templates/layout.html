@@ -27,6 +27,7 @@
         {{end}}
     </header>
     <main>
+        {{range notices}}<div class="flash-error">{{.}}</div>{{end}}
         {{if .Error}}<div class="flash-error">{{.Error}}</div>{{end}}
         {{template "content" .}}
     </main>

@@ -4,42 +4,62 @@ import (
 	"bytes"
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/voidgrid/voidgrid-secrets/internal/storage"
+	"github.com/voidgrid/voidgrid-secrets/internal/tlscert"
 )
 
 func TestHealthcheckServer(t *testing.T) {
-	status := http.StatusOK
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	cfg, _, authority := newTLSDatabase(t)
+	certs, err := tlscert.NewRenewer(authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status atomic.Int32
+	status.Store(http.StatusOK)
+	addr, stop := startServe(t, certs.Config(), false, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/setup/status" {
 			t.Errorf("asked for %s", r.URL.Path)
 		}
-		w.WriteHeader(status)
+		w.WriteHeader(int(status.Load()))
 	}))
-	addr := strings.TrimPrefix(srv.URL, "http://")
 	port := addr[strings.LastIndex(addr, ":"):]
 
+	t.Setenv("VOIDGRID_DB_PATH", cfg.DBPath)
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
 	for _, listen := range []string{addr, port, "0.0.0.0" + port, "[::]" + port} {
 		t.Setenv("VOIDGRID_LISTEN_ADDR", listen)
 		if err := runHealthcheck(nil); err != nil {
 			t.Errorf("listen address %s: %v", listen, err)
 		}
 	}
-	status = http.StatusInternalServerError
+	status.Store(http.StatusInternalServerError)
 	if err := runHealthcheck(nil); err == nil {
 		t.Error("a server answering 500 passed")
 	}
-	srv.Close()
-	if err := runHealthcheck(nil); err == nil {
-		t.Error("a stopped server passed")
-	}
 	if err := runHealthcheck([]string{"agent"}); err == nil {
 		t.Error("a stray argument was ignored")
+	}
+	status.Store(http.StatusOK)
+	_, _, other := newTLSDatabase(t)
+	otherCerts, err := tlscert.NewRenewer(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	impostor, _ := startServe(t, otherCerts.Config(), false, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Setenv("VOIDGRID_LISTEN_ADDR", impostor)
+	if err := runHealthcheck(nil); err == nil {
+		t.Error("a server with another certificate passed")
+	}
+	t.Setenv("VOIDGRID_LISTEN_ADDR", addr)
+	stop()
+	if err := runHealthcheck(nil); err == nil {
+		t.Error("a stopped server passed")
 	}
 }
 

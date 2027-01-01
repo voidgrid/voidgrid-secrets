@@ -36,13 +36,16 @@ services:
     ports:
       - "8780:8780"
       # - "127.0.0.1:8780:8780"
+    # The port speaks HTTPS only, with the server's own certificate. Put a
+    # reverse proxy in front for browsers: docs/deployment.md, "HTTPS".
     environment:
-      # Networks allowed to sign in over plain HTTP (e.g. your LAN and
-      # Tailscale), set in a .env file next to this one. Empty = HTTPS only.
-      VOIDGRID_HTTP_ALLOWED_NETS: ${VOIDGRID_HTTP_ALLOWED_NETS:-}
+      # Where the server puts its program and its public certificate, for
+      # the containers below to mount.
+      VOIDGRID_EXPORT_DIR: /export
     volumes:
       - voidgrid-data:/data
       - voidgrid-root-key:/run/secrets
+      - voidgrid-bin:/export
     # To keep the root key out of Docker volumes instead, remove the
     # voidgrid-root-key volume line above and use a Compose secret (a host
     # file owned by UID 1000, mode 0600). See docs/deployment.md, "Keeping
@@ -51,14 +54,9 @@ services:
     # secrets:
     #   - voidgrid-root-key
 
-  # --- Example consumer. Uncomment this block, the voidgrid-bin volume and
-  # the secrets block at the bottom.
-  #
-  # The server also publishes its own binary to /data/bin on every start.
-  # If you bind-mount the server's data (./data:/data) - with data/bin
-  # created first, owned by UID 1000 - consumers can mount
-  # ./data/bin:/opt/voidgrid:ro and skip the helper below entirely. See
-  # docs/runtime-injection.md, "Sharing the server's binary".
+  # --- Example consumer. Uncomment this block and the secrets block at the
+  # bottom. It uses the program and the certificate the server publishes; for
+  # other ways see docs/runtime-injection.md.
   #
   # 1. In the web UI (tokens), create a token for this service and
   #    grant it "read" on each secret it needs, with the environment
@@ -67,19 +65,13 @@ services:
   #    readable by the user the consumer runs as. Never commit it.
   # 3. After `--`, restate the image's original entrypoint and command.
   #
-  # voidgrid-secrets-bin:
-  #   image: ghcr.io/voidgrid/voidgrid-secrets:beta-hardened
-  #   command: ["export", "/export"]
-  #   volumes:
-  #     - voidgrid-bin:/export
-  #
   # example-consumer:
   #   image: your-other-service:latest
   #   depends_on:
-  #     voidgrid-secrets-bin:
-  #       condition: service_completed_successfully
+  #     voidgrid-secrets:
+  #       condition: service_healthy
   #   environment:
-  #     VOIDGRID_URL: http://voidgrid-secrets:8780
+  #     VOIDGRID_URL: https://voidgrid-secrets:8780
   #   secrets:
   #     - voidgrid-token
   #   volumes:
@@ -103,7 +95,7 @@ services:
   #   image: ghcr.io/voidgrid/voidgrid-secrets:beta-hardened
   #   entrypoint: ["/usr/local/bin/voidgrid-secrets", "agent"]
   #   command:
-  #     - --url=http://voidgrid-secrets:8780
+  #     - --url=https://voidgrid-secrets:8780
   #     - --out=/out
   #     - --target=postgres=/run/secrets/postgres-token,gid=999
   #   group_add: ["999"]
@@ -111,6 +103,9 @@ services:
   #     - postgres-token
   #   volumes:
   #     - voidgrid-out:/out
+  #     - voidgrid-bin:/opt/voidgrid:ro
+  #   environment:
+  #     VOIDGRID_CA_FILE: /opt/voidgrid/voidgrid-ca.crt
   #   healthcheck:
   #     test: ["CMD", "/usr/local/bin/voidgrid-secrets", "healthcheck", "-agent"]
   #     interval: 5s
@@ -134,7 +129,7 @@ services:
 volumes:
   voidgrid-data:
   voidgrid-root-key:
-  # voidgrid-bin:
+  voidgrid-bin:
   # voidgrid-out:
   #   driver_opts:
   #     type: tmpfs

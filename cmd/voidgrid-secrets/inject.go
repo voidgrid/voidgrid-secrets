@@ -13,13 +13,13 @@ import (
 
 // stripFromChild are this command's own settings: they're removed from the
 // environment the wrapped command sees, so the token doesn't leak into it.
-var stripFromChild = []string{"VOIDGRID_TOKEN", "VOIDGRID_TOKEN_FILE", "VOIDGRID_URL"}
+var stripFromChild = []string{"VOIDGRID_TOKEN", "VOIDGRID_TOKEN_FILE", "VOIDGRID_URL", "VOIDGRID_CA_FILE", "VOIDGRID_ALLOW_HTTP"}
 
 // runInject implements "voidgrid-secrets run": fetch this machine token's
 // secrets and exec the given command with them injected.
 func runInject(args []string) error {
 	fset := flag.NewFlagSet("run", flag.ContinueOnError)
-	url := fset.String("url", os.Getenv("VOIDGRID_URL"), "voidgrid-secrets server URL (default $VOIDGRID_URL)")
+	connect := addConnectFlags(fset)
 	tokenFile := fset.String("token-file", "", "file holding the machine token (default $VOIDGRID_TOKEN_FILE, then "+runenv.DefaultTokenFile+", then $VOIDGRID_TOKEN)")
 	filesDir := fset.String("files", "", "write each secret to a file in this in-memory (tmpfs) directory and set NAME_FILE instead of NAME")
 	timeout := fset.Duration("timeout", 30*time.Second, "how long to keep retrying while the server is unreachable or starting")
@@ -35,8 +35,9 @@ func runInject(args []string) error {
 	if len(command) == 0 {
 		return errors.New("run: no command given - usage: voidgrid-secrets run [flags] -- command [args...]")
 	}
-	if *url == "" {
-		return errors.New("run: no server URL - set --url or VOIDGRID_URL")
+	client, err := connect.client(os.Stderr, "run")
+	if err != nil {
+		return fmt.Errorf("run: %w", err)
 	}
 	if *filesDir != "" {
 		if err := runenv.CheckFilesDir(*filesDir, runenv.IsMemoryFS); err != nil {
@@ -49,9 +50,10 @@ func runInject(args []string) error {
 	}
 
 	secrets, err := runenv.Fetch(context.Background(), runenv.FetchOptions{
-		URL:     *url,
+		URL:     *connect.url,
 		Token:   token,
 		Timeout: *timeout,
+		Client:  client,
 		Log:     os.Stderr,
 	})
 	if err != nil {

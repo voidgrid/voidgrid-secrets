@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/voidgrid/voidgrid-secrets/internal/apiclient"
 	"github.com/voidgrid/voidgrid-secrets/internal/envname"
 )
 
@@ -36,17 +37,21 @@ type Var struct {
 
 // FetchOptions configures Fetch.
 type FetchOptions struct {
-	// URL is the server's base URL, e.g. http://voidgrid-secrets:8780.
+	// URL is the server's base URL, e.g. https://voidgrid-secrets:8780.
 	URL   string
 	Token string
 	// Timeout bounds how long Fetch keeps retrying while the server is
 	// unreachable or not ready yet.
 	Timeout    time.Duration
 	RetryDelay time.Duration
-	Client     *http.Client
+	// Client defaults to one that refuses plain HTTP.
+	Client *http.Client
 	// Log receives progress messages (never values or the token).
 	Log io.Writer
 }
+
+// RequestTimeout bounds one request to the server.
+const RequestTimeout = 10 * time.Second
 
 // ErrNoSecrets is returned by Fetch when the token may read nothing: it has
 // no grants. Starting the command anyway would leave it silently without
@@ -61,7 +66,7 @@ var ErrNoSecrets = errors.New("this token has no readable secrets - open the tok
 func Fetch(ctx context.Context, o FetchOptions) ([]Secret, error) {
 	client := o.Client
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = apiclient.New(apiclient.Options{Timeout: RequestTimeout})
 	}
 	delay := o.RetryDelay
 	if delay <= 0 {
@@ -118,11 +123,16 @@ func (e *StatusError) Error() string {
 // Retryable reports whether err from FetchOnce is worth retrying: the
 // server was unreachable or answered 5xx (e.g. still starting, or setup not
 // yet complete). Any 4xx (bad or revoked token, misconfigured grants) is
-// not.
+// not, and neither is an address that plain HTTP is refused for. A server
+// that fails the certificate check is: its published certificate may be on
+// its way.
 func Retryable(err error) bool {
 	var se *StatusError
 	if errors.As(err, &se) {
 		return se.Code >= 500
+	}
+	if errors.Is(err, apiclient.ErrPlainHTTP) {
+		return false
 	}
 	return errors.Is(err, ErrUnreachable)
 }

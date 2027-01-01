@@ -7,7 +7,7 @@ mount), then replaces itself with the real command. The values are never
 written to disk and never appear in `docker inspect`.
 
 ```text
-voidgrid-secrets run [--url URL] [--token-file PATH] [--files DIR] [--timeout 30s] -- command [args...]
+voidgrid-secrets run [--url URL] [--ca-file PATH] [--token-file PATH] [--files DIR] [--timeout 30s] -- command [args...]
 ```
 
 If the consuming image reads its secrets from files (`*_FILE` variables),
@@ -37,36 +37,29 @@ Give each service its own token, scoped to just its secrets.
 ## 2. Get the binary into the container
 
 The binary is fully static, so it runs in any linux/amd64 image, including
-distroless and scratch images. Pick one:
+distroless and scratch images. It also needs the server's certificate,
+`voidgrid-ca.crt`, to be sure it talks to the right server, and finds it by itself
+when it is beside the binary. (Going through a reverse proxy at an address
+like `https://secrets.example.com` needs only the certificates any image has for
+the web.) Pick one:
 
 - **From the server itself (recommended).** On every start the server
-  publishes a copy of its own executable into a `bin` directory beside its
+  publishes a copy of its own executable and its certificate into a `bin` directory beside its
   database (`/data/bin`; change it with `VOIDGRID_EXPORT_DIR`, or set that to
   empty to turn it off). Any container can mount that directory read-only and
   use the binary: no helper container, no custom image, and upgrading the
-  server refreshes the file. The copy is replaced atomically and only when it
+  server refreshes the file. The files are replaced atomically and only when they
   changed. Mount it with a **bind mount** or a **named-volume subpath**; both
   are described in [Sharing the server's binary](#sharing-the-servers-binary)
   below.
 
-- **In your own Dockerfile:**
-
-  ```dockerfile
-  COPY --from=ghcr.io/voidgrid/voidgrid-secrets:beta-hardened /usr/local/bin/voidgrid-secrets /usr/local/bin/voidgrid-secrets
-  ```
-
-- **With a helper service**, a one-shot compose service that copies it into
-  a shared volume (see `examples/docker-compose.yml`). It leaves a stopped
-  `voidgrid-secrets-bin` container behind (`docker ps -a` shows it as
-  `Exited (0)`; one per compose project, however many consumers share it).
-  To avoid even that, add `profiles: ["setup"]` to the helper, drop it from
-  the consumers' `depends_on`, and refresh the copy with `docker compose run
-  --rm voidgrid-secrets-bin` before the first start and after upgrades:
+- **From a volume of its own**, if you'd rather not mount part of the server's data
+  volume. Let the server publish into it:
 
   ```yaml
-  voidgrid-secrets-bin:
-    image: ghcr.io/voidgrid/voidgrid-secrets:beta-hardened
-    command: ["export", "/export"]
+  voidgrid-secrets:
+    environment:
+      VOIDGRID_EXPORT_DIR: /export
     volumes:
       - voidgrid-bin:/export
   ```
@@ -75,16 +68,30 @@ distroless and scratch images. Pick one:
 
   ```yaml
     depends_on:
-      voidgrid-secrets-bin:
-        condition: service_completed_successfully
+      voidgrid-secrets:
+        condition: service_healthy
     volumes:
       - voidgrid-bin:/opt/voidgrid:ro
   ```
 
+  This replaces the helper service older examples had (`voidgrid-secrets-bin`), which
+  copies the binary but has no certificate to copy.
+
+- **In your own Dockerfile:**
+
+  ```dockerfile
+  COPY --from=ghcr.io/voidgrid/voidgrid-secrets:beta-hardened /usr/local/bin/voidgrid-secrets /usr/local/bin/voidgrid-secrets
+  ```
+
+  Then get `voidgrid-ca.crt` into the container yourself (it isn't secret) and
+  point `VOIDGRID_CA_FILE` at it, or use your reverse proxy's address.
+
 ### Sharing the server's binary
 
 Mount only the `bin` directory in consumers, **never `/data` itself** - `/data`
-also holds the database. `bin` holds just the executable, which isn't secret.
+also holds the database. `bin` holds just the executable and the public
+certificate, which aren't secret. Mount the whole directory, not single files, or a
+replaced certificate never reaches the container.
 
 **Bind mount** (the server's `/data` is a host directory):
 
@@ -177,10 +184,10 @@ be restated. Give it the token as a Docker secret (mounted at
   myapp:
     image: example/myapp:1.2
     depends_on:
-      voidgrid-secrets-bin:
-        condition: service_completed_successfully
+      voidgrid-secrets:
+        condition: service_healthy
     environment:
-      VOIDGRID_URL: http://voidgrid-secrets:8780
+      VOIDGRID_URL: https://voidgrid-secrets:8780
     secrets:
       - voidgrid-token
     volumes:
@@ -195,10 +202,9 @@ secrets:
 
 The token file must be readable by the user the container runs as.
 
-This example uses the helper service from step 2. If you mount the binary
-the server publishes instead, drop the `depends_on` block and replace the
-`voidgrid-bin` volume line with `./data/bin:/opt/voidgrid:ro` (the entrypoint
-stays the same).
+This example uses the `voidgrid-bin` volume from step 2. If you mount `data/bin`
+instead, replace that volume line (the entrypoint stays the same). In another
+compose project, drop the `depends_on` block.
 
 ### File mode for `*_FILE` images
 
@@ -212,10 +218,10 @@ in a `*_FILE` variable. With `--files DIR`, each secret is written to
   postgres:
     image: postgres:17
     depends_on:
-      voidgrid-secrets-bin:
-        condition: service_completed_successfully
+      voidgrid-secrets:
+        condition: service_healthy
     environment:
-      VOIDGRID_URL: http://voidgrid-secrets:8780
+      VOIDGRID_URL: https://voidgrid-secrets:8780
     secrets:
       - voidgrid-token
     volumes:
@@ -244,8 +250,11 @@ ownership, e.g. `/run/voidgrid:uid=1000,gid=1000,mode=0700`.
   (never the values) of the variables it injected to stderr.
 - **Read once:** secrets are read at start. Restart the container to pick
   up a changed value.
-- **Clean environment:** `VOIDGRID_TOKEN`, `VOIDGRID_TOKEN_FILE` and
-  `VOIDGRID_URL` are removed before the real command starts. If a secret
+- **Checks the server first:** the token is sent only once the server has shown
+  the certificate from `voidgrid-ca.crt`, or one the web trusts for the address in
+  `VOIDGRID_URL`. There is no way to skip this. An `http://` address is refused.
+- **Clean environment:** `VOIDGRID_TOKEN`, `VOIDGRID_TOKEN_FILE`, `VOIDGRID_URL`,
+  `VOIDGRID_CA_FILE` and `VOIDGRID_ALLOW_HTTP` are removed before the real command starts. If a secret
   has the same name as an existing variable, the secret wins and the name
   (never the value) is noted on stderr.
 - **Same process:** the real command replaces `run` (it keeps the same
@@ -257,6 +266,8 @@ ownership, e.g. `/run/voidgrid:uid=1000,gid=1000,mode=0700`.
 | Setting | Flag | Environment variable | Default |
 | --- | --- | --- | --- |
 | Server URL | `--url` | `VOIDGRID_URL` | none (required) |
+| Server certificate | `--ca-file` | `VOIDGRID_CA_FILE` | `voidgrid-ca.crt` beside the binary, if there is one |
+| Allow `http://` | `--allow-http` | `VOIDGRID_ALLOW_HTTP` | off; [temporary use only](deployment.md#allowing-plain-http-while-you-move-containers) |
 | Token file | `--token-file` | `VOIDGRID_TOKEN_FILE` | `/run/secrets/voidgrid-token` |
 | Token value | | `VOIDGRID_TOKEN` | used only if no token file exists |
 | File mode | `--files DIR` | | off (environment variables) |
@@ -276,22 +287,14 @@ then restart the consumers so they start with the new copy:
 docker compose restart myapp
 ```
 
-With a helper service instead, the copy is only refreshed when that service
-runs again. A plain `docker compose up -d` starts it again every time, and
-recreates it when the image behind the tag has changed, so after pulling:
-
-```sh
-docker compose pull; docker compose up -d
-```
-
-the copy on disk is the new one. In both cases your running consumer is not
-touched: `run` replaced itself with your app at start, so the old process
-keeps running unchanged, and it uses the new copy the next time it starts.
+Your running consumer is not touched by the upgrade: `run` replaced itself with
+your app at start, so the old process keeps running unchanged, and it uses the new
+copy the next time it starts.
 
 If you pin the image to a version tag, change the tag in your compose file
-first. You only need to refresh it for new behavior in `run` itself: it
-talks to the server only through `GET /api/v1/env`, so an older copy keeps
-working against a newer server.
+first. A copy from before v1 knows nothing of the server's certificate, so it can
+reach a v1 server only through your reverse proxy, or while `VOIDGRID_ALLOW_HTTP` is
+on.
 
 ## Limits
 
@@ -302,9 +305,9 @@ working against a newer server.
 - **Process memory is readable locally.** Root, or the same user inside
   the container, can read a running process's environment through
   `/proc`. That's true of every tool that works this way.
-- **Plain HTTP on the Docker network.** Inside one compose project,
-  `http://voidgrid-secrets:8780` never leaves the host. Across hosts, use
-  the HTTPS address behind your reverse proxy.
+- **The published folder is trusted.** Whoever can write to it can replace the
+  program itself, so the certificate beside it adds no new risk. Always mount it
+  read-only.
 
 ## Agent mode: no wrapper
 
@@ -314,7 +317,7 @@ needs no wrapper, no copy of the binary and no entrypoint changes - only
 a volume mount and the `*_FILE` variables its image already supports.
 
 ```text
-voidgrid-secrets agent --url URL --out DIR --target NAME=TOKEN_FILE,gid=GID [--target ...] [--interval 1m] [--timeout 30s] [--ready-file PATH]
+voidgrid-secrets agent --url URL [--ca-file PATH] --out DIR --target NAME=TOKEN_FILE,gid=GID [--target ...] [--interval 1m] [--timeout 30s] [--ready-file PATH]
 ```
 
 `--ready-file` is the file the agent creates once every target is written,
@@ -351,7 +354,7 @@ services:
     image: ghcr.io/voidgrid/voidgrid-secrets:beta-hardened
     entrypoint: ["/usr/local/bin/voidgrid-secrets", "agent"]
     command:
-      - --url=http://voidgrid-secrets:8780
+      - --url=https://voidgrid-secrets:8780
       - --out=/out
       - --target=postgres=/run/secrets/postgres-token,gid=999
     group_add: ["999"]
@@ -359,6 +362,9 @@ services:
       - postgres-token
     volumes:
       - voidgrid-out:/out
+      - voidgrid-bin:/opt/voidgrid:ro # for the server's certificate
+    environment:
+      VOIDGRID_CA_FILE: /opt/voidgrid/voidgrid-ca.crt
     healthcheck:
       test: ["CMD", "/usr/local/bin/voidgrid-secrets", "healthcheck", "-agent"]
       interval: 5s
@@ -380,6 +386,7 @@ services:
           subpath: postgres
 
 volumes:
+  voidgrid-bin: # the server publishes into it, see step 2
   voidgrid-out:
     driver_opts:
       type: tmpfs

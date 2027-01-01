@@ -223,14 +223,8 @@ func clearSetupCookie(w http.ResponseWriter) {
 }
 
 // suggestedRedirectURI builds a best-guess callback URL from the
-// request's own scheme/host. It's only a starting point in the form -
-// a deployment behind a reverse proxy terminating TLS may need to adjust
-// it, since this server has no way to know its own externally-visible
-// scheme otherwise.
+// request's own host. It's only a starting point in the form: a reverse
+// proxy may pass on another host than the one the browser uses.
 func suggestedRedirectURI(r *http.Request) string {
-	scheme := "https"
-	if r.TLS == nil && r.Header.Get("X-Forwarded-Proto") == "" {
-		scheme = "http"
-	}
-	return scheme + "://" + r.Host + "/login/oidc/callback"
+	return "https://" + r.Host + "/login/oidc/callback"
 }

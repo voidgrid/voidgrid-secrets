@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/voidgrid/voidgrid-secrets/internal/apiclient"
 	"github.com/voidgrid/voidgrid-secrets/internal/envname"
 	"github.com/voidgrid/voidgrid-secrets/internal/runenv"
 )
@@ -85,7 +86,7 @@ func ParseTarget(s string) (Target, error) {
 
 // Options configures Run.
 type Options struct {
-	// URL is the server's base URL, e.g. http://voidgrid-secrets:8780.
+	// URL is the server's base URL, e.g. https://voidgrid-secrets:8780.
 	URL     string
 	OutDir  string
 	Targets []Target
@@ -169,7 +170,7 @@ func Check(o Options) error {
 // server rejects a target at startup.
 func Run(ctx context.Context, o Options) error {
 	if o.Client == nil {
-		o.Client = &http.Client{Timeout: 10 * time.Second}
+		o.Client = apiclient.New(apiclient.Options{Timeout: runenv.RequestTimeout})
 	}
 	if o.Log == nil {
 		o.Log = io.Discard
