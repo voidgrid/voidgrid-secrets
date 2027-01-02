@@ -36,13 +36,13 @@ func GenerateRecoveryPhrase() (string, error) {
 // RandomWords picks n words from the word list, each worth 12.9 bits.
 func RandomWords(n int) ([]string, error) {
 	list := strings.Fields(wordList)
-	words := make([]string, n)
-	for i := range words {
+	var words []string
+	for range n {
 		j, err := rand.Int(rand.Reader, big.NewInt(int64(len(list))))
 		if err != nil {
 			return nil, fmt.Errorf("crypto: pick random words: %w", err)
 		}
-		words[i] = list[j.Int64()]
+		words = append(words, list[j.Int64()])
 	}
 	return words, nil
 }

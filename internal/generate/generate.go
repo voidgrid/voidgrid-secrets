@@ -132,14 +132,15 @@ func Value(s Spec) ([]byte, error) {
 func characters(n int, sets ...string) ([]byte, error) {
 	all := strings.Join(sets, "")
 	size := big.NewInt(int64(len(all)))
-	out := make([]byte, n)
+	var out []byte
 	for {
-		for i := range out {
+		out = out[:0]
+		for range n {
 			j, err := rand.Int(rand.Reader, size)
 			if err != nil {
 				return nil, fmt.Errorf("generate: %w", err)
 			}
-			out[i] = all[j.Int64()]
+			out = append(out, all[j.Int64()])
 		}
 		ok := !strings.Contains(symbols, string(out[:1]))
 		for _, set := range sets {
