@@ -10,6 +10,7 @@ import (
 	"github.com/voidgrid/voidgrid-secrets/internal/audit"
 	"github.com/voidgrid/voidgrid-secrets/internal/auth/session"
 	"github.com/voidgrid/voidgrid-secrets/internal/envname"
+	"github.com/voidgrid/voidgrid-secrets/internal/generate"
 	"github.com/voidgrid/voidgrid-secrets/internal/model"
 	"github.com/voidgrid/voidgrid-secrets/internal/storage"
 )
@@ -72,6 +73,9 @@ type secretNewPage struct {
 	Tokens      []model.MachineToken
 	TokenTicked map[int64]bool
 	Permission  string
+	// Source and Size say where the value comes from: "" for the one typed
+	// in, or what to generate.
+	Source, Size string
 }
 
 // ShowNew shows the new-secret form.
@@ -148,18 +152,23 @@ func (h *SecretsHandler) SubmitNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, newGroup := r.FormValue("name"), strings.TrimSpace(r.FormValue("new_group"))
-	created, err := h.secrets.Create(r.Context(), name, []byte(r.FormValue("value")))
+	created, generated, err := h.create(r, name)
 	if err != nil {
 		msg := "could not create the secret"
-		if errors.Is(err, storage.ErrSecretNameTaken) {
-			msg = "a secret with that name already exists"
+		switch {
+		case errors.Is(err, storage.ErrSecretNameTaken):
+			msg = "a secret with that name (or, for a key pair, with _pub after it) already exists"
+		case errors.Is(err, errForm):
+			msg = err.Error()
+		case storage.UserMessage(err) != "":
+			msg = storage.UserMessage(err)
 		}
-		h.renderNew(w, r, http.StatusBadRequest, secretNewPage{basePage: basePage{Error: msg}, Name: name, Ticked: ticked, NewGroup: newGroup, TokenTicked: tokenTicked, Permission: permission})
+		h.renderNew(w, r, http.StatusBadRequest, secretNewPage{basePage: basePage{Error: msg}, Name: name, Ticked: ticked, NewGroup: newGroup, TokenTicked: tokenTicked, Permission: permission, Source: r.FormValue("source"), Size: r.FormValue("size")})
 		return
 	}
 	audit.Record(r.Context(), h.audit, audit.Event{
 		Actor: audit.User(user.ID), Action: audit.SecretCreate, ResourceType: "secret", ResourceID: created.ID,
-		Details: map[string]string{"name": created.Name},
+		Details: createDetails(created, generated),
 	})
 
 	if newGroup != "" {
@@ -198,9 +207,17 @@ func (h *SecretsHandler) SubmitNew(w http.ResponseWriter, r *http.Request) {
 			h.addFailed(w, r, created.Name, ticked, newGroup, "a ticked group no longer exists")
 			return
 		}
+		added := strconv.FormatInt(created.ID, 10)
+		if other := created.OtherHalf(); other != 0 {
+			if err := h.groups.AddMember(r.Context(), gid, other); err != nil {
+				h.addFailed(w, r, created.Name, ticked, newGroup, "a ticked group no longer exists")
+				return
+			}
+			added += "," + strconv.FormatInt(other, 10)
+		}
 		audit.Record(r.Context(), h.audit, audit.Event{
 			Actor: audit.User(user.ID), Action: audit.GroupMembers, ResourceType: "group", ResourceID: gid,
-			Details: map[string]string{"added_secret_id": strconv.FormatInt(created.ID, 10)},
+			Details: map[string]string{"added_secret_id": added},
 		})
 	}
 
@@ -249,6 +266,14 @@ type secretDetailPage struct {
 	Access []model.SecretAccess
 	// Permission is preselected in "add to a token".
 	Permission string
+	// Other is a key pair's other half.
+	Other *model.Secret
+	// Old lists the secret's old values, the latest first.
+	Old []model.OldValue
+	// Kind and Size are preselected in "generate".
+	Kind, Size string
+	// Days is how long an old value is kept.
+	Days int
 }
 
 // Detail shows one secret, its value masked.
@@ -277,7 +302,27 @@ func (h *SecretsHandler) renderDetail(w http.ResponseWriter, r *http.Request, st
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	old, err := h.secrets.OldValues(r.Context(), s.ID)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	var other *model.Secret
+	if id := s.OtherHalf(); id != 0 {
+		o, err := h.secrets.Get(r.Context(), id)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		other = &o
+	}
+	size := ""
+	// The normal size is left out, so choosing another kind just works.
+	if normal, err := (generate.Spec{Kind: s.GenKind}).Normalize(); err == nil && s.GenSize > 0 && s.GenSize != normal.Size {
+		size = strconv.Itoa(s.GenSize)
+	}
 	render(w, status, "secret_detail", secretDetailPage{
+		Other: other, Old: old, Kind: s.GenKind, Size: size, Days: storage.OldValueDays,
 		Permission: settings.DefaultPermission,
 		basePage:   basePage{User: &user, Error: msg, Zone: zone}, Secret: s, Tokens: tokens, Derived: envname.Derive(s.Name), Access: access,
 	})
@@ -326,14 +371,19 @@ func (h *SecretsHandler) SubmitGrant(w http.ResponseWriter, r *http.Request) {
 // Value returns a secret's value as JSON, for the "show" button. It's
 // recorded before it's sent.
 func (h *SecretsHandler) Value(w http.ResponseWriter, r *http.Request) {
-	user, _ := session.FromContext(r.Context())
 	id, err := idParam(r)
 	if err != nil {
 		http.Error(w, "invalid secret id", http.StatusBadRequest)
 		return
 	}
 	value, err := h.secrets.Reveal(r.Context(), id)
-	if errors.Is(err, storage.ErrSecretNotFound) {
+	writeValue(w, r, h.audit, id, value, err, nil)
+}
+
+// writeValue answers a "show" button. The reveal is recorded first.
+func writeValue(w http.ResponseWriter, r *http.Request, auditLog audit.Logger, id int64, value []byte, err error, details map[string]string) {
+	user, _ := session.FromContext(r.Context())
+	if errors.Is(err, storage.ErrSecretNotFound) || errors.Is(err, storage.ErrNoOldValue) || errors.Is(err, storage.ErrNoHeldValue) {
 		http.Error(w, "secret not found", http.StatusNotFound)
 		return
 	}
@@ -341,9 +391,13 @@ func (h *SecretsHandler) Value(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if err := h.audit.Log(r.Context(), audit.Event{
+	if details == nil {
+		details = map[string]string{}
+	}
+	details["via"] = "web"
+	if err := auditLog.Log(r.Context(), audit.Event{
 		Actor: audit.User(user.ID), Action: audit.SecretReveal, ResourceType: "secret", ResourceID: id,
-		Details: map[string]string{"via": "web"},
+		Details: details,
 	}); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -361,10 +415,10 @@ func (h *SecretsHandler) SubmitUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := h.secrets.Update(r.Context(), s.ID, []byte(r.FormValue("value"))); err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		h.valueFailed(w, r, err)
 		return
 	}
-	audit.Record(r.Context(), h.audit, audit.Event{Actor: audit.User(user.ID), Action: audit.SecretUpdate, ResourceType: "secret", ResourceID: s.ID})
+	audit.Record(r.Context(), h.audit, audit.Event{Actor: audit.User(user.ID), Action: audit.SecretUpdate, ResourceType: "secret", ResourceID: s.ID, Details: withPair(s, nil)})
 	http.Redirect(w, r, "/secrets/"+strconv.FormatInt(s.ID, 10), http.StatusSeeOther)
 }
 
@@ -408,7 +462,7 @@ func (h *SecretsHandler) SubmitDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	audit.Record(r.Context(), h.audit, audit.Event{
 		Actor: audit.User(user.ID), Action: audit.SecretDelete, ResourceType: "secret", ResourceID: s.ID,
-		Details: map[string]string{"name": s.Name},
+		Details: withPair(s, map[string]string{"name": s.Name}),
 	})
 	http.Redirect(w, r, "/secrets", http.StatusSeeOther)
 }

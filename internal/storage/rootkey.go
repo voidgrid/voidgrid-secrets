@@ -59,6 +59,16 @@ var lockedKinds = []lockedKind{
 		boundFromStart: true,
 	},
 	{
+		name:  "old or held value",
+		query: `SELECT id || '/' || secret_id, wrapped_dek, dek_nonce FROM secret_values`,
+		// The id names the secret too, so that a value moved to another
+		// secret doesn't decrypt there.
+		update:         `UPDATE secret_values SET wrapped_dek = ?, dek_nonce = ? WHERE id || '/' || secret_id = ?`,
+		ad:             func(id string) []byte { return keptValueAD(id, "dek") },
+		boundFromStart: true,
+		table:          "secret_values",
+	},
+	{
 		name:   "authenticator secret of user",
 		query:  `SELECT CAST(id AS TEXT), totp_secret_enc, totp_secret_nonce FROM users WHERE totp_secret_enc IS NOT NULL AND totp_secret_nonce IS NOT NULL`,
 		update: `UPDATE users SET totp_secret_enc = ?, totp_secret_nonce = ? WHERE id = CAST(? AS INTEGER)`,

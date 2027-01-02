@@ -29,16 +29,22 @@ var ErrWrongPhrase = errors.New("the phrase doesn't open this recovery file (or 
 
 // GenerateRecoveryPhrase returns a new random phrase.
 func GenerateRecoveryPhrase() (string, error) {
+	words, err := RandomWords(recoveryPhraseWords)
+	return strings.Join(words, " "), err
+}
+
+// RandomWords picks n words from the word list, each worth 12.9 bits.
+func RandomWords(n int) ([]string, error) {
 	list := strings.Fields(wordList)
-	words := make([]string, recoveryPhraseWords)
-	for i := range words {
-		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(list))))
+	var words []string
+	for range n {
+		j, err := rand.Int(rand.Reader, big.NewInt(int64(len(list))))
 		if err != nil {
-			return "", fmt.Errorf("crypto: generate recovery phrase: %w", err)
+			return nil, fmt.Errorf("crypto: pick random words: %w", err)
 		}
-		words[i] = list[n.Int64()]
+		words = append(words, list[j.Int64()])
 	}
-	return strings.Join(words, " "), nil
+	return words, nil
 }
 
 // RecoveryFile holds a root key locked by a recovery phrase. It says how it

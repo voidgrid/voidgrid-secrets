@@ -185,6 +185,16 @@ label.check {
     margin-bottom: 1rem;
 }
 
+[hidden] {
+    display: none !important;
+}
+
+.button-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
 .muted {
     color: var(--fg-dim);
 }

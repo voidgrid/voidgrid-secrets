@@ -3,6 +3,7 @@
 // Forms with data-confirm ask before submitting.
 "use strict";
 
+// A button's own data-confirm goes before its form's.
 const MASK = "••••••••";
 
 document.addEventListener("click", async (event) => {
@@ -106,11 +107,38 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 document.addEventListener("submit", (event) => {
-  const message = event.target.dataset.confirm;
+  const message = event.submitter?.dataset.confirm || event.target.dataset.confirm;
   if (message && !window.confirm(message)) {
     event.preventDefault();
   }
 });
+
+// Where a value comes from: shows the value box only for choices that take
+// one, and the size box only for choices that have one.
+function syncSource() {
+  const select = document.querySelector("[data-source]");
+  if (!select) {
+    return;
+  }
+  const option = select.selectedOptions[0];
+  document.querySelectorAll("[data-for-value]").forEach((e) => {
+    e.hidden = !option.hasAttribute("data-takes-value");
+  });
+  document.querySelectorAll("[data-for-size]").forEach((e) => {
+    e.hidden = !option.hasAttribute("data-takes-size");
+  });
+}
+
+document.addEventListener("change", (event) => {
+  if (event.target.matches("[data-source]")) {
+    syncSource();
+  }
+  // Each kind has its own unit, so a size doesn't carry over.
+  if (event.target.matches("[data-source], [data-kind]")) {
+    event.target.form.elements.size.value = "";
+  }
+});
+document.addEventListener("DOMContentLoaded", syncSource);
 
 // Live search: an input with data-filter="TABLE-ID" hides the table's rows
 // (those carrying data-search) that don't contain what's typed, ignoring

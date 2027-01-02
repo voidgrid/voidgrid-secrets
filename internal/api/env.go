@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -118,8 +119,9 @@ func (h *EnvHandler) Get(ctx context.Context, in *GetEnvInput) (*GetEnvOutput, e
 
 	out := &GetEnvOutput{ETag: `"` + etag + `"`}
 	out.Body.Secrets = []EnvSecret{}
+	versions := map[int64]int64{}
 	for _, g := range readable {
-		value, err := h.secrets.Reveal(ctx, g.SecretID)
+		value, version, err := h.secrets.RevealVersion(ctx, g.SecretID)
 		if err != nil {
 			return nil, huma.Error500InternalServerError("internal error")
 		}
@@ -129,12 +131,17 @@ func (h *EnvHandler) Get(ctx context.Context, in *GetEnvInput) (*GetEnvOutput, e
 		}); err != nil {
 			return nil, huma.Error500InternalServerError("internal error")
 		}
+		versions[g.SecretID] = version
 		out.Body.Secrets = append(out.Body.Secrets, EnvSecret{
 			ID:      g.SecretID,
 			Name:    g.SecretName,
 			EnvName: g.EnvName,
 			Value:   string(value),
 		})
+	}
+	// Only for the secret's page, so a failure doesn't keep the values back.
+	if err := h.secrets.RecordFetches(ctx, mt.ID, versions); err != nil {
+		log.Printf("env: %v", err)
 	}
 	return out, nil
 }
