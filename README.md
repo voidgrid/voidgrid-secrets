@@ -94,7 +94,7 @@ shell or tools) or `-alpine` (both, for troubleshooting); see
 ## Known vulnerabilities
 
 What we know is open in the newest release, and whether it affects the container. **Last checked 2027-01-01,
-for `v1.0.0-beta.3`.** New ones can turn up any day, so treat this as a snapshot.
+for `v1.0.0-beta.4`.** New ones can turn up any day, so treat this as a snapshot.
 
 | Where | Known problem | Images | Does it affect the container? |
 | --- | --- | --- | --- |
