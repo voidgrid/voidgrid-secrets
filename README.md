@@ -71,6 +71,8 @@ shell or tools) or `-alpine` (both, for troubleshooting); see
   environment variables, using secrets from other containers.
 - [docs/first-steps.md](docs/first-steps.md) - add a secret, create a token,
   grant it, and use it from a container.
+- [docs/changing-values.md](docs/changing-values.md) - generating passwords, keys
+  and key pairs, replacing values, and getting an old one back.
 - [docs/authentication.md](docs/authentication.md) - the setup wizard,
   password + TOTP, OIDC (including the callback URL to register with your
   provider), account recovery and the break-glass `recover` command,

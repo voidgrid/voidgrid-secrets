@@ -20,6 +20,7 @@ asks you to confirm, then deletes the older entries at once.
 | Recovery | `recovery_started`, `recovery_failed`, `recovery_completed`, `break_glass_issued` |
 | Account | `reauth`, `reauth_failed`, `recovery_codes_regenerated` (the account page: re-authentication, then a fresh set of recovery codes) |
 | Secrets | `secret_create`, `secret_update`, `secret_rename`, `secret_delete`, `reveal`, `access_denied` |
+| [Changing values](changing-values.md) | `secret_generate_set` (allowed or not), `secret_generate`, `secret_use_held`, `secret_cancel_held`, `secret_done`, `secret_restore`, `secret_old_delete` |
 | Machine tokens | `token_create`, `token_revoke`, `token_grant`, `token_ungrant`, `token_grants_set` (the token editor's save; lists the secret ids added, removed and changed) |
 | Groups | `group_create`, `group_rename`, `group_delete`, `group_members` |
 | Root key | `root_key_changed`, `recovery_file_created` |

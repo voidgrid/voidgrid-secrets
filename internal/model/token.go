@@ -49,6 +49,9 @@ type SecretAccess struct {
 	// when it comes from the secret's name rather than being set explicitly.
 	EnvName string
 	Derived bool
+	// FetchedAt is when the token first fetched the secret's current value,
+	// or nil if it hasn't.
+	FetchedAt *time.Time
 }
 
 // EnvGrant is one secret a machine token can read, with the effective

@@ -34,10 +34,29 @@ type SecretMetadata struct {
 	KeyVersion int       `json:"key_version"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// CanGenerate and the fields below describe how the value changes.
+	CanGenerate  bool         `json:"can_generate" doc:"New values may be generated; otherwise they are only set by hand"`
+	AwaitingDone bool         `json:"awaiting_done" doc:"A generated value is in use and the change isn't marked done, so the values before it are kept"`
+	HeldAt       *time.Time   `json:"held_at,omitempty" doc:"When the value waiting to be put to use was generated"`
+	KeyPair      *KeyPairInfo `json:"key_pair,omitempty" doc:"Set for the halves of a key pair, which always change together"`
+}
+
+// KeyPairInfo names the two secrets of a key pair.
+type KeyPairInfo struct {
+	Kind      string `json:"kind" enum:"ssh,wireguard"`
+	PrivateID int64  `json:"private_id"`
+	PublicID  int64  `json:"public_id"`
 }
 
 func toSecretMetadata(s model.Secret) SecretMetadata {
-	return SecretMetadata{ID: s.ID, Name: s.Name, KeyVersion: s.KeyVersion, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
+	m := SecretMetadata{
+		ID: s.ID, Name: s.Name, KeyVersion: s.KeyVersion, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
+		CanGenerate: s.CanGenerate, AwaitingDone: s.AwaitingDone, HeldAt: s.HeldAt,
+	}
+	if s.Pair != nil {
+		m.KeyPair = &KeyPairInfo{Kind: s.Pair.Kind, PrivateID: s.Pair.PrivateID, PublicID: s.Pair.PublicID}
+	}
+	return m
 }
 
 // RegisterSecrets registers the secrets operations on api (a group that
@@ -49,7 +68,8 @@ func RegisterSecrets(api huma.API, h *SecretsHandler) {
 	}, h.List)
 	huma.Register(api, huma.Operation{
 		OperationID: "create-secret", Method: "POST", Path: "/secrets",
-		Summary: "Create a secret. Session or provisioning token; an existing name is a 409, never an overwrite.", Tags: []string{"secrets"},
+		Summary: "Create a secret, with a value you give or a generated one. Session or provisioning token; an existing name is a 409, never an overwrite.",
+		Tags:    []string{"secrets"},
 	}, h.Create)
 	huma.Register(api, huma.Operation{
 		OperationID: "get-secret-metadata", Method: "GET", Path: "/secrets/{id}/metadata",
@@ -69,8 +89,9 @@ func RegisterSecrets(api huma.API, h *SecretsHandler) {
 	}, h.Rename)
 	huma.Register(api, huma.Operation{
 		OperationID: "delete-secret", Method: "DELETE", Path: "/secrets/{id}",
-		Summary: "Delete a secret and every token grant on it. Session only.", Tags: []string{"secrets"},
+		Summary: "Delete a secret, its old values and every token grant on it. Deletes both halves of a key pair. Session only.", Tags: []string{"secrets"},
 	}, h.Delete)
+	registerValues(api, h)
 }
 
 // ListSecretsOutput lists secrets.
@@ -100,8 +121,9 @@ func (h *SecretsHandler) List(ctx context.Context, _ *EmptyInput) (*ListSecretsO
 // CreateSecretInput is a new secret.
 type CreateSecretInput struct {
 	Body struct {
-		Name  string `json:"name" minLength:"1"`
-		Value string `json:"value"`
+		Name     string        `json:"name" minLength:"1"`
+		Value    *string       `json:"value,omitempty" doc:"The value. Give this or generate; for a key pair, an existing private key"`
+		Generate *GenerateSpec `json:"generate,omitempty" doc:"Generate the value. With value as well, only for a key pair: stores that private key and works out the public one"`
 	}
 }
 
@@ -111,22 +133,22 @@ type SecretOutput struct {
 }
 
 // Create stores a new secret.
-func (h *SecretsHandler) Create(ctx context.Context, in *CreateSecretInput) (*SecretOutput, error) {
+func (h *SecretsHandler) Create(ctx context.Context, in *CreateSecretInput) (*GeneratedOutput, error) {
 	if err := requireSessionOrProvision(ctx); err != nil {
 		return nil, err
 	}
-	s, err := h.repo.Create(ctx, in.Body.Name, []byte(in.Body.Value))
+	s, generated, err := h.create(ctx, in)
 	if errors.Is(err, storage.ErrSecretNameTaken) {
-		return nil, huma.Error409Conflict("a secret with that name already exists")
+		return nil, huma.Error409Conflict("a secret with that name (or, for a key pair, with _pub after it) already exists")
 	}
 	if err != nil {
-		return nil, huma.Error500InternalServerError("internal error", err)
+		return nil, valueErr(err)
 	}
 	audit.Record(ctx, h.audit, audit.Event{
 		Actor: actorFrom(ctx), Action: audit.SecretCreate, ResourceType: "secret", ResourceID: s.ID,
-		Details: map[string]string{"name": s.Name},
+		Details: createDetails(s, generated),
 	})
-	return &SecretOutput{Body: toSecretMetadata(s)}, nil
+	return h.generatedOutput(ctx, s, generated, false)
 }
 
 // SecretIDInput identifies a secret.
@@ -158,7 +180,7 @@ func (h *SecretsHandler) Reveal(ctx context.Context, in *SecretIDInput) (*Reveal
 	if err := h.requireAccess(ctx, in.ID, "read"); err != nil {
 		return nil, err
 	}
-	value, err := h.repo.Reveal(ctx, in.ID)
+	value, version, err := h.repo.RevealVersion(ctx, in.ID)
 	if err != nil {
 		return nil, notFoundOr500(err)
 	}
@@ -169,6 +191,7 @@ func (h *SecretsHandler) Reveal(ctx context.Context, in *SecretIDInput) (*Reveal
 	}); err != nil {
 		return nil, huma.Error500InternalServerError("internal error")
 	}
+	h.recordFetch(ctx, in.ID, version)
 	out := &RevealSecretOutput{}
 	out.Body.Value = string(value)
 	return out, nil
@@ -189,9 +212,9 @@ func (h *SecretsHandler) Update(ctx context.Context, in *UpdateSecretInput) (*Se
 	}
 	s, err := h.repo.Update(ctx, in.ID, []byte(in.Body.Value))
 	if err != nil {
-		return nil, notFoundOr500(err)
+		return nil, valueErr(err)
 	}
-	audit.Record(ctx, h.audit, audit.Event{Actor: actorFrom(ctx), Action: audit.SecretUpdate, ResourceType: "secret", ResourceID: in.ID})
+	audit.Record(ctx, h.audit, audit.Event{Actor: actorFrom(ctx), Action: audit.SecretUpdate, ResourceType: "secret", ResourceID: in.ID, Details: withPair(s, nil)})
 	return &SecretOutput{Body: toSecretMetadata(s)}, nil
 }
 
@@ -246,7 +269,7 @@ func (h *SecretsHandler) Delete(ctx context.Context, in *SecretIDInput) (*struct
 	}
 	audit.Record(ctx, h.audit, audit.Event{
 		Actor: actorFrom(ctx), Action: audit.SecretDelete, ResourceType: "secret", ResourceID: in.ID,
-		Details: map[string]string{"name": old.Name},
+		Details: withPair(old, map[string]string{"name": old.Name}),
 	})
 	return &struct{}{}, nil
 }

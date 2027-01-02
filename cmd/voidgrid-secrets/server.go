@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -85,6 +86,7 @@ func runServer(cfg config.Config) error {
 
 	settingsRepo := storage.NewSettingsRepo(db)
 	fixLineEndings(context.Background(), secretRepo, auditRepo)
+	go deleteOldValues(context.Background(), secretRepo, auditRepo)
 	go tendAuditLog(context.Background(), auditRepo, settingsRepo)
 
 	oidcProvider := loadOIDCProvider(authConfigRepo)
@@ -318,6 +320,28 @@ func fixLineEndings(ctx context.Context, secrets *storage.SecretRepo, auditLog a
 	}
 	if len(changed) > 0 {
 		log.Printf("secrets: converted line endings to LF in %d secret(s)", len(changed))
+	}
+}
+
+// deleteOldValues deletes the old values whose days are up, now and once
+// an hour. Until then they can't be seen or restored either.
+func deleteOldValues(ctx context.Context, secrets *storage.SecretRepo, auditLog audit.Logger) {
+	for {
+		n, err := secrets.DeleteExpired(ctx)
+		if err != nil {
+			log.Printf("secrets: deleting expired old values: %v", err)
+		}
+		if n > 0 {
+			audit.Record(ctx, auditLog, audit.Event{
+				Actor: audit.System(), Action: audit.SecretOldDelete, ResourceType: "secret",
+				Details: map[string]string{"expired": strconv.FormatInt(n, 10)},
+			})
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Hour):
+		}
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/voidgrid/voidgrid-secrets/internal/crypto"
 	"github.com/voidgrid/voidgrid-secrets/internal/envname"
+	"github.com/voidgrid/voidgrid-secrets/internal/generate"
 	"github.com/voidgrid/voidgrid-secrets/internal/model"
 )
 
@@ -47,16 +48,22 @@ type sealed struct {
 	wrappedDEK, dekNonce, ciphertext, valueNonce string
 }
 
+// seal encrypts a secret's current value.
 func (r *SecretRepo) seal(id int64, value []byte) (sealed, error) {
+	return r.sealWith(value, func(part string) []byte { return secretAD(id, part) })
+}
+
+// sealWith encrypts value, binding its two parts to what ad returns.
+func (r *SecretRepo) sealWith(value []byte, ad func(part string) []byte) (sealed, error) {
 	dek, err := crypto.GenerateDEK()
 	if err != nil {
 		return sealed{}, err
 	}
-	wrappedDEK, dekNonce, err := crypto.WrapDEKWithAD(r.rootKey, dek, secretAD(id, "dek"))
+	wrappedDEK, dekNonce, err := crypto.WrapDEKWithAD(r.rootKey, dek, ad("dek"))
 	if err != nil {
 		return sealed{}, err
 	}
-	ciphertext, valueNonce, err := crypto.EncryptWithAD(dek, value, secretAD(id, "value"))
+	ciphertext, valueNonce, err := crypto.EncryptWithAD(dek, value, ad("value"))
 	if err != nil {
 		return sealed{}, err
 	}
@@ -64,6 +71,10 @@ func (r *SecretRepo) seal(id int64, value []byte) (sealed, error) {
 }
 
 func (r *SecretRepo) open(id int64, enc sealed) ([]byte, error) {
+	return r.openWith(id, enc, func(part string) []byte { return secretAD(id, part) })
+}
+
+func (r *SecretRepo) openWith(id int64, enc sealed, ad func(part string) []byte) ([]byte, error) {
 	var parts [4][]byte
 	for i, s := range []string{enc.wrappedDEK, enc.dekNonce, enc.ciphertext, enc.valueNonce} {
 		b, err := b64dec(s)
@@ -72,11 +83,11 @@ func (r *SecretRepo) open(id int64, enc sealed) ([]byte, error) {
 		}
 		parts[i] = b
 	}
-	dek, err := crypto.UnwrapDEKWithAD(r.rootKey, parts[0], parts[1], secretAD(id, "dek"))
+	dek, err := crypto.UnwrapDEKWithAD(r.rootKey, parts[0], parts[1], ad("dek"))
 	if err != nil {
 		return nil, fmt.Errorf("storage: unwrap DEK for secret %d: %w", id, err)
 	}
-	plaintext, err := crypto.DecryptWithAD(dek, parts[2], parts[3], secretAD(id, "value"))
+	plaintext, err := crypto.DecryptWithAD(dek, parts[2], parts[3], ad("value"))
 	if err != nil {
 		return nil, fmt.Errorf("storage: decrypt secret %d: %w", id, err)
 	}
@@ -109,7 +120,10 @@ func (r *SecretRepo) NormalizeLineEndings(ctx context.Context) ([]int64, error) 
 			if bytes.IndexByte(value, '\r') < 0 {
 				continue
 			}
-			_, err = r.Update(ctx, s.ID, value)
+			// Not a new value, so the faulty form isn't kept as an old one.
+			err = r.inTx(ctx, "convert line endings", func(tx *sql.Tx) error {
+				return r.setCurrent(ctx, tx, s.ID, unixLineEndings(value), nowTimestamp(), s.AwaitingDone)
+			})
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("secret %d: %w", s.ID, err))
@@ -120,44 +134,45 @@ func (r *SecretRepo) NormalizeLineEndings(ctx context.Context) ([]int64, error) 
 	return changed, errors.Join(errs...)
 }
 
-// Create stores a new secret. The encryption is bound to the secret's id,
-// which only exists once the row does, so the row is inserted and filled in
-// within one transaction: an interruption leaves no half-made secret. Line
-// endings are stored as LF.
+// Create stores a new secret. Line endings are stored as LF.
 func (r *SecretRepo) Create(ctx context.Context, name string, value []byte) (model.Secret, error) {
-	tx, err := r.db.sql.BeginTx(ctx, nil)
-	if err != nil {
-		return model.Secret{}, fmt.Errorf("storage: create secret: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }() // no-op after Commit
-
-	now := nowTimestamp()
-	res, err := tx.ExecContext(ctx,
-		`INSERT INTO secrets (name, wrapped_dek, dek_nonce, ciphertext, value_nonce, created_at, updated_at)
-			VALUES (?, '', '', '', '', ?, ?)`, name, now, now)
-	if err != nil {
-		if isUniqueNameViolation(err) {
-			return model.Secret{}, ErrSecretNameTaken
-		}
-		return model.Secret{}, fmt.Errorf("storage: create secret: %w", err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return model.Secret{}, fmt.Errorf("storage: create secret: %w", err)
-	}
-	sv, err := r.seal(id, unixLineEndings(value))
+	var id int64
+	err := r.inTx(ctx, "create secret", func(tx *sql.Tx) (err error) {
+		id, err = r.insert(ctx, tx, name, unixLineEndings(value), generate.Spec{})
+		return err
+	})
 	if err != nil {
 		return model.Secret{}, err
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE secrets SET wrapped_dek = ?, dek_nonce = ?, ciphertext = ?, value_nonce = ? WHERE id = ?`,
-		sv.wrappedDEK, sv.dekNonce, sv.ciphertext, sv.valueNonce, id); err != nil {
-		return model.Secret{}, fmt.Errorf("storage: create secret: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return model.Secret{}, fmt.Errorf("storage: create secret: %w", err)
-	}
 	return r.Get(ctx, id)
+}
+
+// insert adds a secret. The encryption is bound to the secret's id, which
+// only exists once the row does, so the row is inserted and filled in
+// within one transaction: an interruption leaves no half-made secret.
+func (r *SecretRepo) insert(ctx context.Context, tx *sql.Tx, name string, value []byte, spec generate.Spec) (int64, error) {
+	now := nowTimestamp()
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO secrets (name, wrapped_dek, dek_nonce, ciphertext, value_nonce, created_at, updated_at, value_set_at, gen_kind, gen_size)
+			VALUES (?, '', '', '', '', ?, ?, ?, ?, ?)`, name, now, now, now, spec.Kind, spec.Size)
+	if err != nil {
+		if isUniqueNameViolation(err) {
+			return 0, ErrSecretNameTaken
+		}
+		return 0, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	sv, err := r.seal(id, value)
+	if err != nil {
+		return 0, err
+	}
+	_, err = tx.ExecContext(ctx,
+		`UPDATE secrets SET wrapped_dek = ?, dek_nonce = ?, ciphertext = ?, value_nonce = ? WHERE id = ?`,
+		sv.wrappedDEK, sv.dekNonce, sv.ciphertext, sv.valueNonce, id)
+	return id, err
 }
 
 // Unreadable returns the ids of secrets whose value can't be decrypted,
@@ -181,25 +196,6 @@ func (r *SecretRepo) Unreadable(ctx context.Context) (map[int64]bool, error) {
 		}
 	}
 	return bad, nil
-}
-
-// Update re-encrypts a secret under a fresh DEK with a new value.
-func (r *SecretRepo) Update(ctx context.Context, id int64, value []byte) (model.Secret, error) {
-	sv, err := r.seal(id, unixLineEndings(value))
-	if err != nil {
-		return model.Secret{}, err
-	}
-	results, err := r.db.write(ctx, []Statement{{
-		Query:     `UPDATE secrets SET wrapped_dek = ?, dek_nonce = ?, ciphertext = ?, value_nonce = ?, updated_at = ? WHERE id = ?`,
-		Arguments: []interface{}{sv.wrappedDEK, sv.dekNonce, sv.ciphertext, sv.valueNonce, nowTimestamp(), id},
-	}})
-	if err := writeErr("write secret", results, err); err != nil {
-		return model.Secret{}, err
-	}
-	if results[0].RowsAffected == 0 {
-		return model.Secret{}, ErrSecretNotFound
-	}
-	return r.Get(ctx, id)
 }
 
 // Rename changes a secret's name. Its encryption is bound to its id, not
@@ -264,27 +260,26 @@ func (r *SecretRepo) checkRenameEnvNames(ctx context.Context, id int64, newName 
 	return nil
 }
 
-// Delete removes a secret. Token grants on it go with it (foreign key
-// cascade).
+// Delete removes a secret with its old values and token grants (foreign
+// key cascade). For half of a key pair, the other half goes too.
 func (r *SecretRepo) Delete(ctx context.Context, id int64) error {
-	results, err := r.db.write(ctx, []Statement{{
-		Query: `DELETE FROM secrets WHERE id = ?`, Arguments: []interface{}{id},
-	}})
-	if err := writeErr("delete secret", results, err); err != nil {
-		return err
-	}
-	if results[0].RowsAffected == 0 {
-		return ErrSecretNotFound
-	}
-	return nil
+	return r.inTx(ctx, "delete secret", func(tx *sql.Tx) error {
+		s, err := loadSecret(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		for _, half := range halves(s) {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM secrets WHERE id = ?`, half); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Get returns a secret's metadata without decrypting its value.
 func (r *SecretRepo) Get(ctx context.Context, id int64) (model.Secret, error) {
-	qr, err := r.db.queryOne(ctx, Statement{
-		Query:     `SELECT id, name, key_version, created_at, updated_at FROM secrets WHERE id = ?`,
-		Arguments: []interface{}{id},
-	})
+	qr, err := r.db.queryOne(ctx, Statement{Query: selectSecrets + ` WHERE s.id = ?`, Arguments: []interface{}{id}})
 	if err != nil {
 		return model.Secret{}, fmt.Errorf("storage: get secret %d: %w", id, err)
 	}
@@ -296,7 +291,7 @@ func (r *SecretRepo) Get(ctx context.Context, id int64) (model.Secret, error) {
 
 // List returns every secret's metadata, ordered by name.
 func (r *SecretRepo) List(ctx context.Context) ([]model.Secret, error) {
-	qr, err := r.db.queryString(ctx, `SELECT id, name, key_version, created_at, updated_at FROM secrets ORDER BY name`)
+	qr, err := r.db.queryString(ctx, selectSecrets+` ORDER BY s.name`)
 	if err != nil {
 		return nil, fmt.Errorf("storage: list secrets: %w", err)
 	}
@@ -313,37 +308,75 @@ func (r *SecretRepo) List(ctx context.Context) ([]model.Secret, error) {
 
 // Reveal decrypts and returns a secret's value. Callers audit it.
 func (r *SecretRepo) Reveal(ctx context.Context, id int64) ([]byte, error) {
-	qr, err := r.db.queryOne(ctx, Statement{
-		Query:     `SELECT wrapped_dek, dek_nonce, ciphertext, value_nonce FROM secrets WHERE id = ?`,
-		Arguments: []interface{}{id},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("storage: reveal secret %d: %w", id, err)
-	}
-	if !qr.Next() {
-		return nil, ErrSecretNotFound
-	}
-	var enc sealed
-	if err := qr.Scan(&enc.wrappedDEK, &enc.dekNonce, &enc.ciphertext, &enc.valueNonce); err != nil {
-		return nil, fmt.Errorf("storage: scan secret %d: %w", id, err)
-	}
-	return r.open(id, enc)
+	value, _, err := r.RevealVersion(ctx, id)
+	return value, err
 }
 
-func scanSecret(qr *QueryResult) (model.Secret, error) {
+// RevealVersion is Reveal, also returning which of the secret's values it
+// is (see RecordFetches).
+func (r *SecretRepo) RevealVersion(ctx context.Context, id int64) ([]byte, int64, error) {
+	return r.current(ctx, r.db.sql, id)
+}
+
+func (r *SecretRepo) current(ctx context.Context, q querier, id int64) ([]byte, int64, error) {
 	var (
-		s                  model.Secret
-		createdRaw, updRaw string
+		enc     sealed
+		version int64
 	)
-	if err := qr.Scan(&s.ID, &s.Name, &s.KeyVersion, &createdRaw, &updRaw); err != nil {
+	err := q.QueryRowContext(ctx, `SELECT wrapped_dek, dek_nonce, ciphertext, value_nonce, value_version FROM secrets WHERE id = ?`, id).
+		Scan(&enc.wrappedDEK, &enc.dekNonce, &enc.ciphertext, &enc.valueNonce, &version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, ErrSecretNotFound
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("storage: reveal secret %d: %w", id, err)
+	}
+	value, err := r.open(id, enc)
+	return value, version, err
+}
+
+//nolint:gosec // column names, no credential
+const selectSecrets = `SELECT s.id, s.name, s.key_version, s.created_at, s.updated_at, s.can_generate, s.gen_kind, s.gen_size,
+	s.value_version, s.value_set_at, s.awaiting_done,
+	(SELECT h.set_at FROM secret_values h WHERE h.secret_id = s.id AND h.state = 'held'),
+	p.kind, p.private_id, p.public_id
+	FROM secrets s LEFT JOIN key_pairs p ON s.id IN (p.private_id, p.public_id)`
+
+// loadSecret is Get within a transaction.
+func loadSecret(ctx context.Context, tx *sql.Tx, id int64) (model.Secret, error) {
+	s, err := scanSecret(tx.QueryRowContext(ctx, selectSecrets+` WHERE s.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return model.Secret{}, ErrSecretNotFound
+	}
+	return s, err
+}
+
+func scanSecret(row interface{ Scan(dest ...any) error }) (model.Secret, error) {
+	var (
+		s                       model.Secret
+		created, updated, setAt string
+		held, pairKind          sql.NullString
+		privateID, publicID     sql.NullInt64
+	)
+	if err := row.Scan(&s.ID, &s.Name, &s.KeyVersion, &created, &updated, &s.CanGenerate, &s.GenKind, &s.GenSize,
+		&s.ValueVersion, &setAt, &s.AwaitingDone, &held, &pairKind, &privateID, &publicID); err != nil {
 		return model.Secret{}, fmt.Errorf("storage: scan secret: %w", err)
 	}
 	var err error
-	if s.CreatedAt, err = parseTimestamp(createdRaw); err != nil {
+	if s.CreatedAt, err = parseTimestamp(created); err != nil {
 		return model.Secret{}, fmt.Errorf("storage: parse created_at: %w", err)
 	}
-	if s.UpdatedAt, err = parseTimestamp(updRaw); err != nil {
+	if s.UpdatedAt, err = parseTimestamp(updated); err != nil {
 		return model.Secret{}, fmt.Errorf("storage: parse updated_at: %w", err)
+	}
+	if s.ValueSetAt, err = parseTimestamp(setAt); err != nil {
+		return model.Secret{}, fmt.Errorf("storage: parse value_set_at: %w", err)
+	}
+	if s.HeldAt, err = parseNullableTimestamp(held.String, held.Valid); err != nil {
+		return model.Secret{}, fmt.Errorf("storage: parse held time: %w", err)
+	}
+	if pairKind.Valid {
+		s.Pair = &model.KeyPair{Kind: pairKind.String, PrivateID: privateID.Int64, PublicID: publicID.Int64}
 	}
 	return s, nil
 }

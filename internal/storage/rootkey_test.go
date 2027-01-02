@@ -31,7 +31,6 @@ func mustExec(t *testing.T, db *DB, query string, args ...any) {
 // secrets encrypted without being bound to their rows.
 func oldDB(t *testing.T) *DB {
 	t.Helper()
-	ctx := context.Background()
 	db, err := Open(filepath.Join(t.TempDir(), "voidgrid.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -66,9 +65,12 @@ func oldDB(t *testing.T) *DB {
 	mustExec(t, db, `INSERT INTO users (id, username, auth_method, password_hash, totp_secret_enc, totp_secret_nonce, created_at) VALUES (1, 'me', 'password_totp', 'x', ?, ?, ?)`, enc, nonce, nowTimestamp())
 	enc, nonce = lock("oidc-secret")
 	mustExec(t, db, `INSERT INTO auth_config (id, auth_method, oidc_client_secret_enc, oidc_client_secret_nonce) VALUES (1, 'oidc', ?, ?)`, enc, nonce)
-	if _, err := NewSecretRepo(db, keyA).Create(ctx, "one", []byte("value one")); err != nil {
+	sv, err := NewSecretRepo(db, keyA).seal(1, []byte("value one"))
+	if err != nil {
 		t.Fatal(err)
 	}
+	mustExec(t, db, `INSERT INTO secrets (id, name, wrapped_dek, dek_nonce, ciphertext, value_nonce, created_at, updated_at) VALUES (1, 'one', ?, ?, ?, ?, ?, ?)`,
+		sv.wrappedDEK, sv.dekNonce, sv.ciphertext, sv.valueNonce, nowTimestamp(), nowTimestamp())
 	// What an interrupted create left behind in v0.1.0.
 	mustExec(t, db, `INSERT INTO secrets (name, wrapped_dek, dek_nonce, ciphertext, value_nonce, created_at, updated_at) VALUES ('empty', '', '', '', '', ?, ?)`, nowTimestamp(), nowTimestamp())
 	mustExec(t, db, `INSERT INTO audit_log (actor_type, actor_id, action, resource_type, created_at) VALUES ('user', 1, 'login', 'user', ?)`, nowTimestamp())

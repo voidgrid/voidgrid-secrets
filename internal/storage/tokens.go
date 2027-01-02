@@ -347,10 +347,11 @@ func (r *TokenRepo) GrantableTo(ctx context.Context, secretID int64) ([]model.Ma
 // effective environment variable name.
 func (r *TokenRepo) AccessTo(ctx context.Context, secretID int64) ([]model.SecretAccess, error) {
 	qr, err := r.db.queryOne(ctx, Statement{
-		Query: `SELECT t.id, t.description, g.permission, g.env_name, s.name
+		Query: `SELECT t.id, t.description, g.permission, g.env_name, s.name, f.fetched_at
 			FROM machine_token_grants g
 			JOIN machine_tokens t ON t.id = g.token_id
 			JOIN secrets s ON s.id = g.secret_id
+			LEFT JOIN secret_fetches f ON f.token_id = t.id AND f.secret_id = s.id AND f.value_version = s.value_version
 			WHERE g.secret_id = ? AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)
 			ORDER BY t.description COLLATE NOCASE, t.id`,
 		Arguments: []interface{}{secretID, nowTimestamp()},
@@ -364,8 +365,12 @@ func (r *TokenRepo) AccessTo(ctx context.Context, secretID int64) ([]model.Secre
 			a          model.SecretAccess
 			envName    sql.NullString
 			secretName string
+			fetched    sql.NullString
 		)
-		if err := qr.Scan(&a.TokenID, &a.Description, &a.Permission, &envName, &secretName); err != nil {
+		if err := qr.Scan(&a.TokenID, &a.Description, &a.Permission, &envName, &secretName, &fetched); err != nil {
+			return nil, fmt.Errorf("storage: scan access: %w", err)
+		}
+		if a.FetchedAt, err = parseNullableTimestamp(fetched.String, fetched.Valid); err != nil {
 			return nil, fmt.Errorf("storage: scan access: %w", err)
 		}
 		a.EnvName = envName.String

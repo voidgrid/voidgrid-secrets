@@ -52,6 +52,20 @@ const (
 	SecretRename = "secret_rename"
 	SecretDelete = "secret_delete"
 	SecretReveal = "reveal"
+
+	// A new value was generated (details say whether it is held), a held
+	// one put to use or thrown away, and the change marked done.
+	SecretGenerate   = "secret_generate"
+	SecretUseHeld    = "secret_use_held"
+	SecretCancelHeld = "secret_cancel_held"
+	SecretDone       = "secret_done"
+	// An old value was made current again, or deleted: by hand, or by the
+	// server once its days were up.
+	SecretRestore   = "secret_restore"
+	SecretOldDelete = "secret_old_delete"
+	// Generating was allowed or stopped for a secret.
+	SecretGenerateSet = "secret_generate_set"
+
 	AccessDenied = "access_denied"
 
 	TokenCreate    = "token_create"
